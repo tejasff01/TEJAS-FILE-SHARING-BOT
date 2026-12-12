@@ -5,10 +5,15 @@ import asyncio
 import logging
 import random
 
-from datetime import time, date
+from datetime import datetime, time
 from zoneinfo import ZoneInfo
 
-from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
+from telegram import (
+    Update,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup
+)
+
 from telegram.ext import (
     ApplicationBuilder,
     CommandHandler,
@@ -18,14 +23,30 @@ from telegram.ext import (
     filters
 )
 
+
+# =====================================
+# BASIC SETTINGS
+# =====================================
+
 TOKEN = os.getenv("BOT_TOKEN")
-ADMIN_ID = int(os.getenv("ADMIN_ID", "0"))
+
+ADMIN_ID = 8718343581
 
 IST = ZoneInfo("Asia/Kolkata")
 
-logging.basicConfig(level=logging.INFO)
+logging.basicConfig(
+    level=logging.INFO
+)
 
-db = sqlite3.connect("files.db", check_same_thread=False)
+db = sqlite3.connect(
+    "files.db",
+    check_same_thread=False
+)
+
+
+# =====================================
+# DATABASE
+# =====================================
 
 db.execute("""
 CREATE TABLE IF NOT EXISTS files (
@@ -52,29 +73,59 @@ CREATE TABLE IF NOT EXISTS morning_chats (
 db.commit()
 
 
+# =====================================
+# ADMIN CHECK
+# =====================================
+
 def is_admin(update):
+
     return (
         update.effective_user is not None
         and update.effective_user.id == ADMIN_ID
     )
 
 
+# =====================================
+# ADMIN KEYBOARD
+# =====================================
+
 def dashboard_keyboard():
+
     return InlineKeyboardMarkup([
+
         [
-            InlineKeyboardButton("📁 Manage Files", callback_data="files"),
-            InlineKeyboardButton("📊 Statistics", callback_data="stats")
+            InlineKeyboardButton(
+                "📁 Manage Files",
+                callback_data="files"
+            ),
+
+            InlineKeyboardButton(
+                "📊 Statistics",
+                callback_data="stats"
+            )
         ],
+
         [
-            InlineKeyboardButton("🔍 Search Files", callback_data="search"),
-            InlineKeyboardButton("🗑️ Delete Files", callback_data="files")
+            InlineKeyboardButton(
+                "🔍 Search Files",
+                callback_data="search"
+            )
         ],
+
         [
-            InlineKeyboardButton("🌞 Morning System", callback_data="morning"),
+            InlineKeyboardButton(
+                "🌞 Morning System",
+                callback_data="morning"
+            )
         ],
+
         [
-            InlineKeyboardButton("🔄 Refresh", callback_data="home")
+            InlineKeyboardButton(
+                "🔄 Refresh",
+                callback_data="home"
+            )
         ]
+
     ])
 
 
@@ -84,119 +135,123 @@ def dashboard_keyboard():
 
 MORNING_MESSAGES = [
 
-    """
+"""
 ╔══════════════════════╗
-   🌞 𝐆𝐎𝐎𝐃 𝐌𝐎𝐑𝐍𝐈𝐍𝐆 🌞
+   🌞 GOOD MORNING 🌞
 ╚══════════════════════╝
 
 🌹 Har Subah Ek Nayi Umeed
-Lekar Aati Hai,
+Lekar Aati Hai.
 
 ❤️ Muskurate Raho Kyunki
 Zindagi Bahut Khoobsurat Hai.
 
-✨ Aapka Aaj Ka Din
-Khushiyon Se Bhara Rahe!
+✨ Aapka Din Khushiyon Se
+Bhara Rahe!
 
-💖 𝐒𝐇𝐔𝐁𝐇 𝐏𝐑𝐀𝐁𝐇𝐀𝐓 💖
+💖 SHUBH PRABHAT 💖
 
 ━━━━━━━━━━━━━━━━━━━━
-       💎 𝐁𝐘 𝐓𝐄𝐉𝐀𝐒 𝐁𝐎𝐓
+      💎 BY TEJAS BOT
 ━━━━━━━━━━━━━━━━━━━━
 """,
 
-    """
+"""
 ╔══════════════════════╗
-   ☀️ 𝐆𝐎𝐎𝐃 𝐌𝐎𝐑𝐍𝐈𝐍𝐆 ☀️
+   ☀️ GOOD MORNING ☀️
 ╚══════════════════════╝
 
 🌸 Phoolon Ki Tarah
-Mehakti Rahe Aapki Zindagi,
+Mehakti Rahe Aapki Zindagi.
 
 ❤️ Har Din Aapke Chehre Par
 Muskaan Rahe.
 
 ✨ Khush Raho, Muskurate Raho!
 
-💖 𝐇𝐀𝐕𝐄 𝐀 𝐍𝐈𝐂𝐄 𝐃𝐀𝐘 💖
+💖 HAVE A NICE DAY 💖
 
 ━━━━━━━━━━━━━━━━━━━━
-       💎 𝐁𝐘 𝐓𝐄𝐉𝐀𝐒 𝐁𝐎𝐓
+      💎 BY TEJAS BOT
 ━━━━━━━━━━━━━━━━━━━━
 """,
 
-    """
+"""
 ╔══════════════════════╗
-   🌻 𝐆𝐎𝐎𝐃 𝐌𝐎𝐑𝐍𝐈𝐍𝐆 🌻
+   🌻 GOOD MORNING 🌻
 ╚══════════════════════╝
 
-✨ Sapne Dekhna Kabhi Mat Chhodo,
+✨ Sapne Dekhna Kabhi Mat Chhodo.
+
 Kyunki Sapne Hi Zindagi Ko
 Khoobsurat Banate Hain.
 
 ❤️ Har Nayi Subah
 Ek Nayi Shuruaat Hai.
 
-🌹 Keep Smiling & Stay Happy!
+🌹 Keep Smiling!
 
 ━━━━━━━━━━━━━━━━━━━━
-       💎 𝐁𝐘 𝐓𝐄𝐉𝐀𝐒 𝐁𝐎𝐓
+      💎 BY TEJAS BOT
 ━━━━━━━━━━━━━━━━━━━━
 """,
 
-    """
+"""
 ╔══════════════════════╗
-   🌺 𝐆𝐎𝐎𝐃 𝐌𝐎𝐑𝐍𝐈𝐍𝐆 🌺
+   🌺 GOOD MORNING 🌺
 ╚══════════════════════╝
 
 ❤️ Na Kisi Se Jalan,
 Na Kisi Se Koi Shikayat.
 
 😊 Bas Apni Zindagi Mein
-Khush Raho Aur Sabko
-Khush Rakho.
+Khush Raho Aur Sabko Khush Rakho.
 
 🌞 Aapka Din Shubh Ho!
 
 ━━━━━━━━━━━━━━━━━━━━
-       💎 𝐁𝐘 𝐓𝐄𝐉𝐀𝐒 𝐁𝐎𝐓
+      💎 BY TEJAS BOT
 ━━━━━━━━━━━━━━━━━━━━
 """,
 
-    """
+"""
 ╔══════════════════════╗
-   🌷 𝐆𝐎𝐎𝐃 𝐌𝐎𝐑𝐍𝐈𝐍𝐆 🌷
+   🌷 GOOD MORNING 🌷
 ╚══════════════════════╝
 
 🌹 Waqt Aur Kismat Par
-Kabhi Ghamand Mat Karna,
+Kabhi Ghamand Mat Karna.
 
-✨ Subah Unki Bhi Hoti Hai
-Jinhe Koi Yaad Nahi Karta.
+✨ Har Subah Ek Nayi
+Umeed Lekar Aati Hai.
 
 ❤️ Hamesha Khush Raho!
 
 ━━━━━━━━━━━━━━━━━━━━
-       💎 𝐁𝐘 𝐓𝐄𝐉𝐀𝐒 𝐁𝐎𝐓
+      💎 BY TEJAS BOT
 ━━━━━━━━━━━━━━━━━━━━
 """
 
 ]
 
 
-async def morning_message(context: ContextTypes.DEFAULT_TYPE):
+# =====================================
+# MORNING SCHEDULER
+# =====================================
+
+async def morning_message(context):
 
     chats = db.execute(
         "SELECT chat_id FROM morning_chats"
     ).fetchall()
 
     if not chats:
+        logging.info("No morning chats registered.")
         return
 
-    today = date.today().isoformat()
+    today = datetime.now(IST).date()
 
-    # Har din ek alag message
-    index = date.today().toordinal() % len(MORNING_MESSAGES)
+    index = today.toordinal() % len(MORNING_MESSAGES)
 
     message = MORNING_MESSAGES[index]
 
@@ -210,23 +265,24 @@ async def morning_message(context: ContextTypes.DEFAULT_TYPE):
             )
 
             logging.info(
-                f"Good Morning sent to {chat_id}"
+                f"Morning message sent to {chat_id}"
             )
 
         except Exception as e:
 
             logging.error(
-                f"Morning message failed for {chat_id}: {e}"
+                f"Morning error {chat_id}: {e}"
             )
 
 
 # =====================================
-# MORNING ADMIN COMMANDS
+# ADD GROUP
 # =====================================
 
 async def addmorning(update, context):
 
     if not is_admin(update):
+
         await update.message.reply_text(
             "⛔ Only Admin Can Use This Command!"
         )
@@ -235,54 +291,70 @@ async def addmorning(update, context):
     chat = update.effective_chat
 
     if chat.type not in ["group", "supergroup"]:
+
         await update.message.reply_text(
             "❌ Is Command Ko Group Mein Use Karein."
         )
         return
 
-    db.execute(
-        "INSERT OR REPLACE INTO morning_chats VALUES (?, ?)",
-        (chat.id, chat.type)
-    )
+    try:
 
-    db.commit()
+        await context.bot.send_message(
+            chat_id=chat.id,
+            text="🌞 TEJAS MORNING SYSTEM CONNECTED!"
+        )
 
-    await update.message.reply_text(
-        "╔══════════════════════╗\n"
-        "   🌞 𝐌𝐎𝐑𝐍𝐈𝐍𝐆 𝐒𝐘𝐒𝐓𝐄𝐌\n"
-        "╚══════════════════════╝\n\n"
-        "✅ Group Successfully Added!\n\n"
-        "⏰ Daily Time: 07:00 AM\n"
-        "🌹 Daily New Shayari\n"
-        "✨ Premium Design\n\n"
-        "💎 BY TEJAS BOT"
-    )
+        db.execute(
+            "INSERT OR REPLACE INTO morning_chats VALUES (?, ?)",
+            (chat.id, chat.type)
+        )
 
+        db.commit()
+
+        await update.message.reply_text(
+            "✅ GROUP SUCCESSFULLY ADDED!\n\n"
+            "🌞 Daily Good Morning\n"
+            "⏰ Time: 07:00 AM\n"
+            "🌹 Daily Shayari\n\n"
+            "💎 BY TEJAS BOT"
+        )
+
+    except Exception as e:
+
+        await update.message.reply_text(
+            f"❌ Group Add Failed!\n{e}"
+        )
+
+
+# =====================================
+# ADD CHANNEL
+# =====================================
 
 async def addchannel(update, context):
 
     if not is_admin(update):
+
         await update.message.reply_text(
             "⛔ Only Admin Can Use This Command!"
         )
         return
 
     if not context.args:
+
         await update.message.reply_text(
             "Usage:\n/addchannel @channelusername"
         )
         return
 
-    channel = context.args[0]
-
     try:
 
-        chat = await context.bot.get_chat(channel)
+        chat = await context.bot.get_chat(
+            context.args[0]
+        )
 
         await context.bot.send_message(
             chat_id=chat.id,
-            text="🌞 𝐓𝐄𝐉𝐀𝐒 𝐁𝐎𝐓 𝐌𝐎𝐑𝐍𝐈𝐍𝐆 𝐒𝐘𝐒𝐓𝐄𝐌\n\n"
-                 "✅ Channel Successfully Connected!"
+            text="🌞 TEJAS MORNING SYSTEM CONNECTED!"
         )
 
         db.execute(
@@ -293,19 +365,24 @@ async def addchannel(update, context):
         db.commit()
 
         await update.message.reply_text(
-            "✅ Channel Successfully Added!\n\n"
-            "⏰ Daily Good Morning: 07:00 AM\n"
-            "🌹 Daily New Shayari\n"
+            "✅ CHANNEL SUCCESSFULLY ADDED!\n\n"
+            "🌞 Daily Good Morning\n"
+            "⏰ Time: 07:00 AM\n"
+            "🌹 Daily Shayari\n\n"
             "💎 BY TEJAS BOT"
         )
 
     except Exception as e:
 
         await update.message.reply_text(
-            f"❌ Channel Add Failed!\n\nError: {e}\n\n"
+            f"❌ Channel Add Failed!\n\n{e}\n\n"
             "Bot Ko Channel Mein Admin Banayein."
         )
 
+
+# =====================================
+# MORNING LIST
+# =====================================
 
 async def morninglist(update, context):
 
@@ -317,12 +394,13 @@ async def morninglist(update, context):
     ).fetchall()
 
     if not rows:
+
         await update.message.reply_text(
             "❌ Abhi Koi Group Ya Channel Added Nahi Hai."
         )
         return
 
-    text = "🌞 𝐌𝐎𝐑𝐍𝐈𝐍𝐆 𝐂𝐇𝐀𝐓 𝐋𝐈𝐒𝐓\n\n"
+    text = "🌞 MORNING CHAT LIST\n\n"
 
     for chat_id, chat_type in rows:
 
@@ -333,6 +411,10 @@ async def morninglist(update, context):
 
     await update.message.reply_text(text)
 
+
+# =====================================
+# REMOVE GROUP / CHANNEL
+# =====================================
 
 async def removemorning(update, context):
 
@@ -350,16 +432,24 @@ async def removemorning(update, context):
 
         chat_id = int(context.args[0])
 
-        db.execute(
+        cursor = db.execute(
             "DELETE FROM morning_chats WHERE chat_id=?",
             (chat_id,)
         )
 
         db.commit()
 
-        await update.message.reply_text(
-            "✅ Morning System Removed Successfully!"
-        )
+        if cursor.rowcount:
+
+            await update.message.reply_text(
+                "✅ Group/Channel Removed!"
+            )
+
+        else:
+
+            await update.message.reply_text(
+                "❌ Ye Chat List Mein Nahi Hai."
+            )
 
     except ValueError:
 
@@ -394,15 +484,15 @@ async def admin_panel(update, context):
     ).fetchone()[0]
 
     text = (
-        "╔════════════════════╗\n"
-        "       👑 𝐓𝐄𝐉𝐀𝐒 𝐅𝐈𝐋𝐄 𝐁𝐎𝐓\n"
-        "       𝐏𝐑𝐄𝐌𝐈𝐔𝐌 𝐏𝐀𝐍𝐄𝐋\n"
-        "╚════════════════════╝\n\n"
+        "╔══════════════════════╗\n"
+        "       👑 TEJAS FILE BOT\n"
+        "       PREMIUM PANEL\n"
+        "╚══════════════════════╝\n\n"
         "📊 DASHBOARD OVERVIEW\n\n"
         f"📁 Total Files: {total_files}\n"
         f"👥 Total Users: {total_users}\n"
-        f"🌞 Morning Chats: {total_chats}\n"
-        "🟢 Bot Status: ONLINE\n\n"
+        f"🌞 Morning Chats: {total_chats}\n\n"
+        "🟢 Bot Status: ONLINE\n"
         "👑 OWNER: TEJAS\n\n"
         "Select An Option:"
     )
@@ -414,7 +504,7 @@ async def admin_panel(update, context):
 
 
 # =====================================
-# START COMMAND
+# START
 # =====================================
 
 async def start(update, context):
@@ -437,60 +527,61 @@ async def start(update, context):
             (code,)
         ).fetchone()
 
-        if row:
-
-            file_id, file_type, caption = row
-
-            if file_type == "video":
-
-                await context.bot.send_video(
-                    chat_id=update.effective_chat.id,
-                    video=file_id,
-                    caption=caption or "❤️ TEJAS FILE BOT"
-                )
-
-            elif file_type == "audio":
-
-                await context.bot.send_audio(
-                    chat_id=update.effective_chat.id,
-                    audio=file_id,
-                    caption=caption or "❤️ TEJAS FILE BOT"
-                )
-
-            else:
-
-                await context.bot.send_document(
-                    chat_id=update.effective_chat.id,
-                    document=file_id,
-                    caption=caption or "❤️ TEJAS FILE BOT"
-                )
-
-        else:
+        if not row:
 
             await update.message.reply_text(
                 "❌ File Nahi Mili."
+            )
+            return
+
+        file_id, file_type, caption = row
+
+        if file_type == "video":
+
+            await context.bot.send_video(
+                chat_id=update.effective_chat.id,
+                video=file_id,
+                caption=caption or "❤️ TEJAS FILE BOT"
+            )
+
+        elif file_type == "audio":
+
+            await context.bot.send_audio(
+                chat_id=update.effective_chat.id,
+                audio=file_id,
+                caption=caption or "❤️ TEJAS FILE BOT"
+            )
+
+        else:
+
+            await context.bot.send_document(
+                chat_id=update.effective_chat.id,
+                document=file_id,
+                caption=caption or "❤️ TEJAS FILE BOT"
             )
 
         return
 
     await update.message.reply_text(
         "╔══════════════════════╗\n"
-        "      💎 𝐖𝐄𝐋𝐂𝐎𝐌𝐄 💎\n"
-        "         𝐓𝐄𝐉𝐀𝐒\n"
-        "       𝐅𝐈𝐋𝐄 𝐁𝐎𝐓\n"
+        "       💎 WELCOME 💎\n"
+        "          TEJAS\n"
+        "        FILE BOT\n"
         "╚══════════════════════╝\n\n"
         "❤️ Aapka Swagat Hai!\n\n"
         "📁 Apni File Paane Ke Liye\n"
-        "Neeche Diye Gaye File Link Ko\n"
-        "Open Karein. 📥\n\n"
+        "File Link Open Karein.\n\n"
         "⚡ Fast • Secure • Easy\n\n"
         "━━━━━━━━━━━━━━━━━━━━\n"
-        "👑 𝐀𝐃𝐌𝐈𝐍 : 𝐓𝐄𝐉𝐀𝐒\n"
-        "💠 𝐏𝐎𝐖𝐄𝐑𝐄𝐃 𝐁𝐘 𝐓𝐄𝐉𝐀𝐒\n"
-        "━━━━━━━━━━━━━━━━━━━━\n\n"
-        "❤️ Thanks For Using Our Bot!"
+        "👑 ADMIN : TEJAS\n"
+        "💠 POWERED BY TEJAS\n"
+        "━━━━━━━━━━━━━━━━━━━━"
     )
 
+
+# =====================================
+# MY ID
+# =====================================
 
 async def myid(update, context):
 
@@ -507,8 +598,6 @@ async def buttons(update, context):
 
     query = update.callback_query
 
-    await query.answer()
-
     if query.from_user.id != ADMIN_ID:
 
         await query.answer(
@@ -516,6 +605,8 @@ async def buttons(update, context):
             show_alert=True
         )
         return
+
+    await query.answer()
 
     data = query.data
 
@@ -533,27 +624,32 @@ async def buttons(update, context):
             "👑 TEJAS FILE BOT\n\n"
             f"📁 Total Files: {total_files}\n"
             f"👥 Total Users: {total_users}\n"
-            "🟢 Status: ONLINE",
+            "🟢 STATUS: ONLINE",
             reply_markup=dashboard_keyboard()
         )
 
     elif data == "morning":
 
         rows = db.execute(
-            "SELECT chat_id, chat_type FROM morning_chats"
+            "SELECT chat_id FROM morning_chats"
         ).fetchall()
 
         await query.edit_message_text(
             "🌞 MORNING SYSTEM\n\n"
             f"📢 Total Groups/Channels: {len(rows)}\n"
             "⏰ Daily Time: 07:00 AM\n\n"
-            "Commands:\n"
+            "Commands:\n\n"
             "/addmorning\n"
             "/addchannel @username\n"
             "/morninglist\n"
             "/removemorning CHAT_ID",
             reply_markup=InlineKeyboardMarkup([
-                [InlineKeyboardButton("⬅️ Back", callback_data="home")]
+                [
+                    InlineKeyboardButton(
+                        "⬅️ Back",
+                        callback_data="home"
+                    )
+                ]
             ])
         )
 
@@ -569,19 +665,24 @@ async def buttons(update, context):
 
         await query.edit_message_text(
             "📊 BOT STATISTICS\n\n"
-            f"📁 Total Files: {total_files}\n"
-            f"👥 Total Users: {total_users}\n"
-            "🟢 Bot Status: ONLINE\n\n"
+            f"📁 Files: {total_files}\n"
+            f"👥 Users: {total_users}\n\n"
             "👑 OWNER: TEJAS",
             reply_markup=InlineKeyboardMarkup([
-                [InlineKeyboardButton("⬅️ Back", callback_data="home")]
+                [
+                    InlineKeyboardButton(
+                        "⬅️ Back",
+                        callback_data="home"
+                    )
+                ]
             ])
         )
 
     elif data == "files":
 
         rows = db.execute(
-            "SELECT code, caption FROM files ORDER BY rowid DESC LIMIT 20"
+            "SELECT code, caption FROM files "
+            "ORDER BY rowid DESC LIMIT 20"
         ).fetchall()
 
         keyboard = []
@@ -598,13 +699,16 @@ async def buttons(update, context):
             ])
 
         keyboard.append([
-            InlineKeyboardButton("⬅️ Back", callback_data="home")
+            InlineKeyboardButton(
+                "⬅️ Back",
+                callback_data="home"
+            )
         ])
 
         await query.edit_message_text(
-            "📂 FILE MANAGEMENT\n\n"
-            f"Showing {len(rows)} latest files.\n"
-            "Select a file to delete:",
+            f"📂 FILE MANAGEMENT\n\n"
+            f"Total Showing: {len(rows)}\n"
+            "Select File To Delete:",
             reply_markup=InlineKeyboardMarkup(keyboard)
         )
 
@@ -622,8 +726,18 @@ async def buttons(update, context):
         await query.edit_message_text(
             "✅ File Deleted Successfully!",
             reply_markup=InlineKeyboardMarkup([
-                [InlineKeyboardButton("⬅️ Back", callback_data="files")],
-                [InlineKeyboardButton("🏠 Dashboard", callback_data="home")]
+                [
+                    InlineKeyboardButton(
+                        "⬅️ Back",
+                        callback_data="files"
+                    )
+                ],
+                [
+                    InlineKeyboardButton(
+                        "🏠 Dashboard",
+                        callback_data="home"
+                    )
+                ]
             ])
         )
 
@@ -654,7 +768,11 @@ async def search_text(update, context):
     keyword = update.message.text.strip()
 
     rows = db.execute(
-        "SELECT code, caption FROM files WHERE code LIKE ? OR caption LIKE ? LIMIT 10",
+        """
+        SELECT code, caption FROM files
+        WHERE code LIKE ? OR caption LIKE ?
+        LIMIT 10
+        """,
         (f"%{keyword}%", f"%{keyword}%")
     ).fetchall()
 
@@ -724,13 +842,15 @@ async def receive_file(update, context):
 
     db.commit()
 
-    bot_username = (await context.bot.get_me()).username
+    bot_username = (
+        await context.bot.get_me()
+    ).username
 
     link = f"https://t.me/{bot_username}?start={code}"
 
     await msg.reply_text(
         "╔══════════════════════╗\n"
-        "    ✅ 𝐅𝐈𝐋𝐄 𝐒𝐀𝐕𝐄𝐃\n"
+        "      ✅ FILE SAVED\n"
         "╚══════════════════════╝\n\n"
         f"🔗 FILE LINK:\n{link}\n\n"
         f"🆔 FILE CODE: {code}\n\n"
@@ -744,9 +864,9 @@ async def receive_file(update, context):
 
 async def main():
 
-    if not TOKEN or not ADMIN_ID:
+    if not TOKEN:
         raise RuntimeError(
-            "BOT_TOKEN or ADMIN_ID missing!"
+            "BOT_TOKEN missing!"
         )
 
     app = (
@@ -755,7 +875,12 @@ async def main():
         .build()
     )
 
-    # Daily 7 AM Scheduler
+    if app.job_queue is None:
+        raise RuntimeError(
+            "JobQueue missing! Install python-telegram-bot[job-queue]"
+        )
+
+    # Daily 7 AM IST
     app.job_queue.run_daily(
         morning_message,
         time=time(
@@ -781,15 +906,17 @@ async def main():
         CallbackQueryHandler(buttons)
     )
 
-    # File Upload
+    # Files
     app.add_handler(
         MessageHandler(
-            filters.Document.ALL | filters.VIDEO | filters.AUDIO,
+            filters.Document.ALL |
+            filters.VIDEO |
+            filters.AUDIO,
             receive_file
         )
     )
 
-    # Text Search
+    # Search
     app.add_handler(
         MessageHandler(
             filters.TEXT & ~filters.COMMAND,
@@ -798,7 +925,8 @@ async def main():
     )
 
     print("TEJAS FILE BOT STARTED!")
-    print("GOOD MORNING SYSTEM: 07:00 AM IST")
+    print("ADMIN ID:", ADMIN_ID)
+    print("GOOD MORNING: 07:00 AM IST")
 
     await app.initialize()
     await app.start()
@@ -808,4 +936,5 @@ async def main():
 
 
 if __name__ == "__main__":
+
     asyncio.run(main())
