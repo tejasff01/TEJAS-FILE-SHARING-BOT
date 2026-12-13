@@ -745,6 +745,9 @@ def request_ai_answer(user_text, user_name):
         headers={
             "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json",
+            "Accept": "application/json",
+            # Identify the bot's HTTP client instead of urllib's default User-Agent.
+            "User-Agent": "TEJAS-FILE-SHARING-BOT/1.0",
         },
         method="POST",
     )
