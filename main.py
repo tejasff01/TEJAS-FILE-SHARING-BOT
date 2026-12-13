@@ -3,6 +3,10 @@ import sqlite3
 import uuid
 import asyncio
 import logging
+import json
+import re
+import urllib.request
+import urllib.error
 from datetime import datetime, time as clock_time
 from zoneinfo import ZoneInfo
 
@@ -76,6 +80,9 @@ def init_database():
         "night_time": "23:00",
         "morning_enabled": "1",
         "night_enabled": "1",
+        "ai_chat_enabled": "0",
+        "ai_normal_enabled": "1",
+        "ai_mention_enabled": "1",
     }
     for key, value in defaults.items():
         db.execute(
@@ -651,6 +658,11 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "├ <code>/setdelete SECONDS</code> — Message delete timer\n"
         "├ <code>/setwelcome SECONDS</code> — Welcome delete timer\n"
         "└ <code>/setfirst SECONDS</code> — First-reply delete timer\n\n"
+        "🤖 <b>𝐓𝐄𝐉𝐀𝐒 𝐀𝐈 (Owner only controls)</b>\n"
+        "├ <code>/aichat on|off</code> — Main AI switch\n"
+        "├ <code>/ainormal on|off</code> — Normal message replies\n"
+        "├ <code>/aimention on|off</code> — Mention/reply triggers\n"
+        "└ <code>/aistatus</code> — View AI settings\n\n"
         "📝 <b>𝐄𝐗𝐀𝐌𝐏𝐋𝐄𝐒</b>\n"
         "<code>/setmorning 07:30</code>  •  <code>/setnight 22:30</code>\n"
         "<code>/autodelete on</code>  •  <code>/setdelete 3600</code>\n"
@@ -666,6 +678,178 @@ async def myid(update, context):
     await update.effective_message.reply_text(
         f"Your Telegram ID: {update.effective_user.id}\nChat ID: {update.effective_chat.id}"
     )
+
+
+
+# =========================================================
+# TEJAS AI CHAT — OpenAI-compatible Chat Completions API
+# Set OPENAI_API_KEY in hosting environment variables.
+# =========================================================
+AI_MODEL = os.getenv("AI_MODEL", "gpt-4o-mini")
+AI_API_URL = os.getenv("AI_API_URL", "https://api.openai.com/v1/chat/completions")
+
+
+def ai_is_enabled(key):
+    return get_setting(key, "0") == "1"
+
+
+def format_ai_reply(answer):
+    answer = (answer or "").strip()
+    # Keep enough room for the decorative header/footer within Telegram's limit.
+    answer = answer[:3300]
+    return (
+        "╔════════════════════════════╗\n"
+        "       👑 𝗧𝗘𝗝𝗔𝗦 𝗔𝗜\n"
+        "          𝗔𝗦𝗦𝗜𝗦𝗧𝗔𝗡𝗧\n"
+        "╠════════════════════════════╣\n\n"
+        f"{answer}\n\n"
+        "╠════════════════════════════╣\n"
+        "       ⚡ 𝗣𝗢𝗪𝗘𝗥𝗘𝗗 𝗕𝗬\n"
+        "          𝗧𝗘𝗝𝗔𝗦 𝗙𝗙\n"
+        "╚════════════════════════════╝"
+    )
+
+
+def request_ai_answer(user_text, user_name):
+    api_key = os.getenv("OPENAI_API_KEY")
+    if not api_key:
+        raise RuntimeError("OPENAI_API_KEY environment variable is missing")
+
+    payload = {
+        "model": AI_MODEL,
+        "messages": [
+            {
+                "role": "system",
+                "content": (
+                    "You are TEJAS AI ASSISTANT, a friendly and helpful Telegram group assistant. "
+                    "Reply in natural Hinglish only: Hindi language written using English/Roman letters. "
+                    "Do not use Devanagari or Urdu script. Be warm, clear, concise, and useful. "
+                    "Do not add your own decorative box/header/footer; the bot adds that separately. "
+                    "Do not claim to perform actions you cannot perform."
+                ),
+            },
+            {
+                "role": "user",
+                "content": f"User name: {user_name}\nMessage: {user_text}",
+            },
+        ],
+        "temperature": 0.7,
+        "max_tokens": 700,
+    }
+    request = urllib.request.Request(
+        AI_API_URL,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+        },
+        method="POST",
+    )
+    with urllib.request.urlopen(request, timeout=45) as response:
+        result = json.loads(response.read().decode("utf-8"))
+    return result["choices"][0]["message"]["content"].strip()
+
+
+async def ai_toggle_command(update, context, setting_key, label):
+    if not await admin_required(update, context):
+        return
+    if not context.args or context.args[0].lower() not in ("on", "off"):
+        await update.effective_message.reply_text(
+            f"Usage: /{label} on  ya  /{label} off"
+        )
+        return
+    enabled = context.args[0].lower() == "on"
+    set_setting(setting_key, "1" if enabled else "0")
+    await update.effective_message.reply_text(
+        f"✅ {label.upper()} {'ON' if enabled else 'OFF'}."
+    )
+
+
+async def aichat_command(update, context):
+    await ai_toggle_command(update, context, "ai_chat_enabled", "aichat")
+
+
+async def ainormal_command(update, context):
+    await ai_toggle_command(update, context, "ai_normal_enabled", "ainormal")
+
+
+async def aimention_command(update, context):
+    await ai_toggle_command(update, context, "ai_mention_enabled", "aimention")
+
+
+async def ai_status_command(update, context):
+    if not await admin_required(update, context):
+        return
+    await update.effective_message.reply_text(
+        "╔════════════════════════════╗\n"
+        "       🤖 TEJAS AI SETTINGS\n"
+        "╚════════════════════════════╝\n\n"
+        f"🟢 Main AI: {'ON' if ai_is_enabled('ai_chat_enabled') else 'OFF'}\n"
+        f"💬 Normal chat: {'ON' if ai_is_enabled('ai_normal_enabled') else 'OFF'}\n"
+        f"📢 Mention reply: {'ON' if ai_is_enabled('ai_mention_enabled') else 'OFF'}\n\n"
+        "/aichat on|off\n/ainormal on|off\n/aimention on|off"
+    )
+
+
+async def ai_chat_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    msg = update.effective_message
+    chat = update.effective_chat
+    user = update.effective_user
+
+    if not msg or not msg.text or not user or user.is_bot:
+        return
+    if context.user_data.pop("skip_ai_once", False):
+        return
+    if msg.text.startswith("/") or not ai_is_enabled("ai_chat_enabled"):
+        return
+    if chat.type not in ("private", "group", "supergroup"):
+        return
+
+    # Mention mode is for messages mentioning the bot or replying to its message.
+    bot_username = context.bot_data.get("bot_username")
+    if bot_username is None:
+        me = await context.bot.get_me()
+        bot_username = me.username or ""
+        context.bot_data["bot_username"] = bot_username
+
+    mentioned = bool(
+        bot_username
+        and f"@{bot_username.lower()}" in msg.text.lower()
+    )
+    if msg.reply_to_message and msg.reply_to_message.from_user:
+        mentioned = mentioned or msg.reply_to_message.from_user.id == context.bot.id
+
+    if mentioned:
+        if not ai_is_enabled("ai_mention_enabled"):
+            return
+    elif not ai_is_enabled("ai_normal_enabled"):
+        return
+
+    # Avoid answering messages that only contain a bot mention.
+    prompt = msg.text.strip()
+    if bot_username:
+        prompt = re.sub(rf"@{re.escape(bot_username)}\b", "", prompt, flags=re.IGNORECASE).strip()
+    if not prompt and msg.reply_to_message:
+        prompt = (msg.reply_to_message.text or msg.reply_to_message.caption or "").strip()
+    if not prompt:
+        prompt = "Hello!"
+
+    try:
+        await context.bot.send_chat_action(chat_id=chat.id, action="typing")
+        answer = await asyncio.to_thread(
+            request_ai_answer, prompt, display_name(user)
+        )
+        await msg.reply_text(format_ai_reply(answer))
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", errors="ignore")[:500]
+        logger.error("AI API HTTP error %s: %s", exc.code, detail)
+        await msg.reply_text("😕 AI service abhi response nahi de pa rahi. Thodi der baad try karo.")
+    except Exception:
+        logger.exception("TEJAS AI reply failed")
+        if not os.getenv("OPENAI_API_KEY"):
+            await msg.reply_text("⚠️ Owner ko hosting environment mein OPENAI_API_KEY set karni hogi.")
+        else:
+            await msg.reply_text("😕 AI se reply lene mein problem aayi. Thodi der baad try karo.")
 
 
 # =========================================================
@@ -827,6 +1011,8 @@ async def buttons(update, context):
             "⚙️ GROUP AUTO DELETE & WELCOME\n\n"
             "/autodelete on|off\n/setdelete SECONDS\n"
             "/setwelcome SECONDS\n/setfirst SECONDS\n/settings\n\n"
+            "🤖 AI CONTROLS (Owner only)\n"
+            "/aichat on|off\n/ainormal on|off\n/aimention on|off\n/aistatus\n\n"
             "Note: Bot ko group admin banayein aur Delete Messages permission dein.",
             reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Back", callback_data="home")]])
         )
@@ -873,6 +1059,7 @@ async def search_text(update, context):
     if not context.user_data.get("search_mode") or not is_admin(update):
         return
     context.user_data["search_mode"] = False
+    context.user_data["skip_ai_once"] = True
     keyword = update.effective_message.text.strip()
     rows = db.execute(
         "SELECT code, caption FROM files WHERE code LIKE ? OR caption LIKE ? LIMIT 10",
@@ -916,6 +1103,8 @@ def main():
         ("autodelete", autodelete), ("setdelete", setdelete),
         ("setwelcome", setwelcome), ("setfirst", setfirst),
         ("settings", settings_command),
+        ("aichat", aichat_command), ("ainormal", ainormal_command),
+        ("aimention", aimention_command), ("aistatus", ai_status_command),
     ]
     for command, callback in commands:
         app.add_handler(CommandHandler(command, callback))
@@ -931,6 +1120,11 @@ def main():
     app.add_handler(
         MessageHandler(filters.TEXT & ~filters.COMMAND, search_text),
         group=2,
+    )
+    # AI handler runs after file-search handler; it ignores search-mode messages.
+    app.add_handler(
+        MessageHandler(filters.TEXT & ~filters.COMMAND, ai_chat_message),
+        group=3,
     )
     app.add_error_handler(error_handler)
 
