@@ -682,11 +682,14 @@ async def myid(update, context):
 
 
 # =========================================================
-# TEJAS AI CHAT — OpenAI-compatible Chat Completions API
-# Set OPENAI_API_KEY in hosting environment variables.
+# TEJAS AI CHAT — Groq Chat Completions API
+# Set GROQ_API_KEY in hosting environment variables.
 # =========================================================
-AI_MODEL = os.getenv("AI_MODEL", "gpt-4o-mini")
-AI_API_URL = os.getenv("AI_API_URL", "https://api.openai.com/v1/chat/completions")
+AI_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-20b")
+AI_API_URL = os.getenv(
+    "GROQ_API_URL",
+    "https://api.groq.com/openai/v1/chat/completions",
+)
 
 
 def ai_is_enabled(key):
@@ -711,9 +714,9 @@ def format_ai_reply(answer):
 
 
 def request_ai_answer(user_text, user_name):
-    api_key = os.getenv("OPENAI_API_KEY")
+    api_key = os.getenv("GROQ_API_KEY")
     if not api_key:
-        raise RuntimeError("OPENAI_API_KEY environment variable is missing")
+        raise RuntimeError("GROQ_API_KEY environment variable is missing")
 
     payload = {
         "model": AI_MODEL,
@@ -842,12 +845,12 @@ async def ai_chat_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await msg.reply_text(format_ai_reply(answer))
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode("utf-8", errors="ignore")[:500]
-        logger.error("AI API HTTP error %s: %s", exc.code, detail)
+        logger.error("Groq AI API HTTP error %s: %s", exc.code, detail)
         await msg.reply_text("😕 AI service abhi response nahi de pa rahi. Thodi der baad try karo.")
     except Exception:
         logger.exception("TEJAS AI reply failed")
-        if not os.getenv("OPENAI_API_KEY"):
-            await msg.reply_text("⚠️ Owner ko hosting environment mein OPENAI_API_KEY set karni hogi.")
+        if not os.getenv("GROQ_API_KEY"):
+            await msg.reply_text("⚠️ Owner ko Railway Variables mein GROQ_API_KEY set karni hogi.")
         else:
             await msg.reply_text("😕 AI se reply lene mein problem aayi. Thodi der baad try karo.")
 
