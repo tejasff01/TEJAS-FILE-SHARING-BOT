@@ -622,6 +622,46 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
 
 
+async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    help_text = (
+        "╭━━━━━━━━━━━━━━━━━━━━━━╮\n"
+        "       💎 <b>𝐓𝐄𝐉𝐀𝐒 𝐁𝐎𝐓</b> 💎\n"
+        "          <b>𝐏𝐑𝐄𝐌𝐈𝐔𝐌 𝐇𝐄𝐋𝐏</b>\n"
+        "╰━━━━━━━━━━━━━━━━━━━━━━╯\n\n"
+        "✨ <b>𝐁𝐀𝐒𝐈𝐂 𝐂𝐎𝐌𝐌𝐀𝐍𝐃𝐒</b>\n"
+        "┌ <code>/start</code>  — Start bot / open file link\n"
+        "├ <code>/help</code>   — Show all commands\n"
+        "└ <code>/id</code>     — Your User ID & Chat ID\n\n"
+        "👑 <b>𝐎𝐖𝐍𝐄𝐑 𝐏𝐀𝐍𝐄𝐋</b> <i>(Owner only)</i>\n"
+        "└ <code>/admin</code>   — Open premium dashboard\n\n"
+        "📁 <b>𝐅𝐈𝐋𝐄 𝐌𝐀𝐍𝐀𝐆𝐄𝐌𝐄𝐍𝐓</b>\n"
+        "└ Send a file to the bot in private chat to save it and get a share link.\n\n"
+        "🌞 <b>𝐌𝐎𝐑𝐍𝐈𝐍𝐆 / 𝐍𝐈𝐆𝐇𝐓</b>\n"
+        "├ <code>/addmorning</code> — Add this group\n"
+        "├ <code>/addchannel @username</code> — Add a channel\n"
+        "├ <code>/morninglist</code> — View added chats\n"
+        "├ <code>/removemorning CHAT_ID</code> — Remove a chat\n"
+        "├ <code>/setmorning HH:MM</code> — Set morning time\n"
+        "├ <code>/setnight HH:MM</code> — Set night time\n"
+        "├ <code>/morningon</code> / <code>/morningoff</code>\n"
+        "└ <code>/nighton</code> / <code>/nightoff</code>\n\n"
+        "⚙️ <b>𝐆𝐑𝐎𝐔𝐏 𝐒𝐄𝐓𝐓𝐈𝐍𝐆𝐒</b>\n"
+        "├ <code>/settings</code> — View group settings\n"
+        "├ <code>/autodelete on|off</code> — Toggle auto-delete\n"
+        "├ <code>/setdelete SECONDS</code> — Message delete timer\n"
+        "├ <code>/setwelcome SECONDS</code> — Welcome delete timer\n"
+        "└ <code>/setfirst SECONDS</code> — First-reply delete timer\n\n"
+        "📝 <b>𝐄𝐗𝐀𝐌𝐏𝐋𝐄𝐒</b>\n"
+        "<code>/setmorning 07:30</code>  •  <code>/setnight 22:30</code>\n"
+        "<code>/autodelete on</code>  •  <code>/setdelete 3600</code>\n"
+        "<code>/setwelcome 30</code>  •  <code>/setfirst 15</code>\n\n"
+        "━━━━━━━━━━━━━━━━━━━━━━\n"
+        "💡 <i>Time seconds mein set karein. 0 = welcome/first reply auto-delete OFF.</i>\n"
+        "🔐 <i>Admin commands sirf bot owner use kar sakta hai.</i>\n"
+        "👑 <b>𝐏𝐎𝐖𝐄𝐑𝐄𝐃 𝐁𝐘 𝐓𝐄𝐉𝐀𝐒 𝐅𝐅 𝟎𝟏</b>"
+    )
+    await update.effective_message.reply_text(help_text, parse_mode="HTML", disable_web_page_preview=True)
+
 async def myid(update, context):
     await update.effective_message.reply_text(
         f"Your Telegram ID: {update.effective_user.id}\nChat ID: {update.effective_chat.id}"
@@ -867,7 +907,7 @@ def main():
 
     # Commands
     commands = [
-        ("start", start), ("id", myid), ("admin", admin_panel),
+        ("start", start), ("help", help_command), ("id", myid), ("admin", admin_panel),
         ("addmorning", addmorning), ("addchannel", addchannel),
         ("morninglist", morninglist), ("removemorning", removemorning),
         ("setmorning", setmorning), ("setnight", setnight),
