@@ -60,6 +60,10 @@ def init_database():
     db.execute("""CREATE TABLE IF NOT EXISTS users (
         user_id INTEGER PRIMARY KEY
     )""")
+    db.execute("""CREATE TABLE IF NOT EXISTS user_languages (
+        user_id INTEGER PRIMARY KEY,
+        language TEXT NOT NULL DEFAULT 'auto'
+    )""")
     db.execute("""CREATE TABLE IF NOT EXISTS morning_chats (
         chat_id INTEGER PRIMARY KEY, chat_type TEXT
     )""")
@@ -113,6 +117,53 @@ def set_setting(key, value):
         (key, str(value)),
     )
     db.commit()
+
+
+def get_user_language(user_id):
+    row = db.execute(
+        "SELECT language FROM user_languages WHERE user_id=?", (user_id,)
+    ).fetchone()
+    return row[0] if row else "auto"
+
+
+def set_user_language(user_id, language):
+    if language not in {"hindi", "english", "auto"}:
+        raise ValueError("Unsupported language")
+    db.execute(
+        "INSERT OR REPLACE INTO user_languages(user_id, language) VALUES (?, ?)",
+        (user_id, language),
+    )
+    db.commit()
+
+
+def language_keyboard():
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("🇮🇳 हिंदी", callback_data="lang_hindi")],
+        [InlineKeyboardButton("🇬🇧 English", callback_data="lang_english")],
+        [InlineKeyboardButton("🌐 Auto Detect", callback_data="lang_auto")],
+    ])
+
+
+async def language_command(update, context):
+    user = update.effective_user
+    if not user:
+        return
+    current = get_user_language(user.id)
+    labels = {
+        "hindi": "हिंदी",
+        "english": "English",
+        "auto": "Auto Detect",
+    }
+    await reply_auto(
+        context,
+        update.effective_message,
+        "╔════════════════════════════╗\n"
+        "       🌐 𝗟𝗔𝗡𝗚𝗨𝗔𝗚𝗘 𝗦𝗘𝗧𝗧𝗜𝗡𝗚𝗦\n"
+        "╚════════════════════════════╝\n\n"
+        f"अभी चुनी गई भाषा: {labels.get(current, 'Auto Detect')}\n"
+        "अपनी पसंद की भाषा चुनें:",
+        reply_markup=language_keyboard(),
+    )
 
 
 def ensure_chat_settings(chat_id):
@@ -821,7 +872,7 @@ def format_ai_reply(answer):
         "          𝗧𝗘𝗝𝗔𝗦 𝗙𝗙\n"
         "╚════════════════════════════╝"
     )
-def request_ai_answer(user_text, user_name):
+def request_ai_answer(user_text, user_name, language="auto"):
     api_key = os.getenv("GROQ_API_KEY")
     if not api_key:
         raise RuntimeError("GROQ_API_KEY environment variable is missing")
@@ -833,7 +884,14 @@ def request_ai_answer(user_text, user_name):
                 "role": "system",
                 "content": (
                     "You are TEJAS AI ASSISTANT, a friendly, funny, emotionally aware Telegram assistant. "
-                    "Reply in natural Hinglish (Hindi written in Roman letters) unless the user clearly prefers English. "
+                    "LANGUAGE RULE (MUST FOLLOW): The selected language setting is: "
+                    f"{language}. If it is 'hindi', reply only in natural Hindi using Devanagari script. "
+                    "If it is 'english', reply only in English. If it is 'auto', detect the language and script "
+                    "of the user's latest message and reply in that same language/script: Hindi in Devanagari, "
+                    "Roman Hindi/Hinglish in Roman Hindi/Hinglish, and English in English. "
+                    "Do not add English phrases when the selected/detected language is Hindi, unless the user "
+                    "specifically asks for English or the phrase is a proper name/technical term. "
+                    "Do not announce the language rule. "
                     "Be conversational, helpful, respectful, and concise. Use light comedy and smart jokes when appropriate. "
                     "Never force jokes into serious or sensitive conversations. "
                     f"Current personality mode: {get_setting('ai_personality_mode', 'friendly')}. "
@@ -978,7 +1036,7 @@ async def ai_chat_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     try:
         await context.bot.send_chat_action(chat_id=chat.id, action="typing")
         answer = await asyncio.to_thread(
-            request_ai_answer, prompt, display_name(user)
+            request_ai_answer, prompt, display_name(user), get_user_language(user.id)
         )
         await reply_auto(context, msg, format_ai_reply(answer))
     except urllib.error.HTTPError as exc:
@@ -1170,11 +1228,32 @@ async def admin_panel(update, context):
 
 async def buttons(update, context):
     query = update.callback_query
+    data = query.data or ""
+
+    # Language preferences are personal and available to every user.
+    if data.startswith("lang_"):
+        language = data[5:]
+        if language not in {"hindi", "english", "auto"}:
+            await query.answer("Invalid language option.", show_alert=True)
+            return
+        set_user_language(query.from_user.id, language)
+        labels = {"hindi": "हिंदी", "english": "English", "auto": "Auto Detect"}
+        await query.answer(f"Language set: {labels[language]}")
+        try:
+            await query.edit_message_text(
+                "╔════════════════════════════╗\n"
+                "       🌐 𝗟𝗔𝗡𝗚𝗨𝗔𝗚𝗘 𝗦𝗘𝗧𝗧𝗜𝗡𝗚𝗦\n"
+                "╚════════════════════════════╝\n\n"
+                f"✅ आपकी भाषा सेट हो गई: {labels[language]}",
+            )
+        except Exception:
+            pass
+        return
+
     if query.from_user.id != ADMIN_ID:
         await query.answer("⛔ Access Denied!", show_alert=True)
         return
     await query.answer()
-    data = query.data
 
     if data == "home":
         await query.edit_message_text(dashboard_text(), reply_markup=dashboard_keyboard())
@@ -1279,7 +1358,8 @@ def main():
 
     # Commands
     commands = [
-        ("start", start), ("help", help_command), ("id", myid), ("admin", admin_panel),
+        ("start", start), ("help", help_command), ("id", myid), ("language", language_command),
+        ("admin", admin_panel),
         ("addmorning", addmorning), ("addchannel", addchannel),
         ("morninglist", morninglist), ("removemorning", removemorning),
         ("setmorning", setmorning), ("setnight", setnight),
