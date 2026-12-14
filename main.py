@@ -7,6 +7,7 @@ import json
 import re
 import urllib.request
 import urllib.error
+from urllib.parse import urlsplit
 from datetime import datetime, time as clock_time
 from zoneinfo import ZoneInfo
 
@@ -53,6 +54,9 @@ def init_database():
     db.execute("""CREATE TABLE IF NOT EXISTS files (
         code TEXT PRIMARY KEY, file_id TEXT, file_type TEXT, caption TEXT
     )""")
+    db.execute("""CREATE TABLE IF NOT EXISTS website_links (
+        code TEXT PRIMARY KEY, url TEXT NOT NULL, created_at TEXT
+    )""")
     db.execute("""CREATE TABLE IF NOT EXISTS users (
         user_id INTEGER PRIMARY KEY
     )""")
@@ -83,6 +87,7 @@ def init_database():
         "ai_chat_enabled": "0",
         "ai_normal_enabled": "1",
         "ai_mention_enabled": "1",
+        "ai_personality_mode": "friendly",
     }
     for key, value in defaults.items():
         db.execute(
@@ -141,7 +146,7 @@ def is_admin(update: Update) -> bool:
 async def admin_required(update, context):
     if not is_admin(update):
         if update.effective_message:
-            await update.effective_message.reply_text("⛔ Ye command sirf bot owner use kar sakta hai.")
+            await reply_auto(context, update.effective_message, "⛔ Ye command sirf bot owner use kar sakta hai.")
         return False
     return True
 
@@ -307,14 +312,42 @@ def first_message_text(user):
 # =========================================================
 async def delete_later(bot, chat_id, message_id, seconds):
     try:
-        await asyncio.sleep(max(1, int(seconds)))
+        await asyncio.sleep(max(1, min(int(seconds), 172799)))
         await bot.delete_message(chat_id=chat_id, message_id=message_id)
     except Exception as exc:
         logger.info("Auto-delete skipped for %s/%s: %s", chat_id, message_id, exc)
 
 
+def group_auto_delete_seconds(chat_id):
+    try:
+        auto, seconds, _, _ = get_chat_settings(chat_id)
+        return int(seconds) if auto and int(seconds) > 0 else 0
+    except Exception:
+        return 0
+
+
+async def schedule_message_delete(context, message):
+    if not message or not message.chat or message.chat.type not in ("group", "supergroup"):
+        return
+    seconds = group_auto_delete_seconds(message.chat.id)
+    if seconds:
+        asyncio.create_task(delete_later(context.bot, message.chat.id, message.message_id, seconds))
+
+
+async def send_group_message(context, chat_id, text, **kwargs):
+    sent = await context.bot.send_message(chat_id=chat_id, text=text, **kwargs)
+    await schedule_message_delete(context, sent)
+    return sent
+
+
+async def reply_auto(context, message, text, **kwargs):
+    sent = await message.reply_text(text, **kwargs)
+    await schedule_message_delete(context, sent)
+    return sent
+
+
 async def send_temporary(context, chat_id, text, seconds, reply_markup=None):
-    sent = await context.bot.send_message(
+    sent = await send_group_message(context, 
         chat_id=chat_id, text=text, reply_markup=reply_markup
     )
     if seconds and int(seconds) > 0:
@@ -337,7 +370,7 @@ async def morning_message(context: ContextTypes.DEFAULT_TYPE):
     day_index = datetime.now(IST).date().toordinal() % len(MORNING_MESSAGES)
     for (chat_id,) in chats:
         try:
-            await context.bot.send_message(chat_id=chat_id, text=MORNING_MESSAGES[day_index])
+            await send_group_message(context, chat_id=chat_id, text=MORNING_MESSAGES[day_index])
         except Exception:
             logger.exception("Morning message failed for chat %s", chat_id)
 
@@ -352,7 +385,7 @@ async def night_message(context: ContextTypes.DEFAULT_TYPE):
     day_index = datetime.now(IST).date().toordinal() % len(NIGHT_MESSAGES)
     for (chat_id,) in chats:
         try:
-            await context.bot.send_message(chat_id=chat_id, text=NIGHT_MESSAGES[day_index])
+            await send_group_message(context, chat_id=chat_id, text=NIGHT_MESSAGES[day_index])
         except Exception:
             logger.exception("Good Night message failed for chat %s", chat_id)
 
@@ -386,46 +419,46 @@ async def addmorning(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     chat = update.effective_chat
     if chat.type not in ("group", "supergroup"):
-        await update.effective_message.reply_text("❌ /addmorning ko group mein use karein.")
+        await reply_auto(context, update.effective_message, "❌ /addmorning ko group mein use karein.")
         return
     try:
-        await context.bot.send_message(chat_id=chat.id, text="🌞🌙 TEJAS DAILY GREETING SYSTEM CONNECTED!")
+        await send_group_message(context, chat_id=chat.id, text="🌞🌙 TEJAS DAILY GREETING SYSTEM CONNECTED!")
         db.execute(
             "INSERT OR REPLACE INTO morning_chats(chat_id, chat_type) VALUES (?, ?)",
             (chat.id, chat.type),
         )
         db.commit()
         ensure_chat_settings(chat.id)
-        await update.effective_message.reply_text(
+        await reply_auto(context, update.effective_message, 
             "✅ GROUP ADDED!\n\n🌞 Good Morning: 07:00 AM\n🌙 Good Night: 11:00 PM\n"
             "💎 Daily alag shayari — BY TEJAS BOT"
         )
     except Exception as exc:
-        await update.effective_message.reply_text(f"❌ Group add failed: {exc}")
+        await reply_auto(context, update.effective_message, f"❌ Group add failed: {exc}")
 
 
 async def addchannel(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not await admin_required(update, context):
         return
     if not context.args:
-        await update.effective_message.reply_text("Usage: /addchannel @channelusername")
+        await reply_auto(context, update.effective_message, "Usage: /addchannel @channelusername")
         return
     try:
         chat = await context.bot.get_chat(context.args[0])
         if chat.type != "channel":
-            await update.effective_message.reply_text("❌ Ye channel username nahi hai.")
+            await reply_auto(context, update.effective_message, "❌ Ye channel username nahi hai.")
             return
-        await context.bot.send_message(chat_id=chat.id, text="🌞🌙 TEJAS DAILY GREETING SYSTEM CONNECTED!")
+        await send_group_message(context, chat_id=chat.id, text="🌞🌙 TEJAS DAILY GREETING SYSTEM CONNECTED!")
         db.execute(
             "INSERT OR REPLACE INTO morning_chats(chat_id, chat_type) VALUES (?, 'channel')",
             (chat.id,),
         )
         db.commit()
-        await update.effective_message.reply_text(
+        await reply_auto(context, update.effective_message, 
             "✅ CHANNEL ADDED!\n🌞 Good Morning 07:00 AM\n🌙 Good Night 11:00 PM"
         )
     except Exception as exc:
-        await update.effective_message.reply_text(
+        await reply_auto(context, update.effective_message, 
             f"❌ Channel add failed: {exc}\nBot ko channel admin aur Post Messages permission dein."
         )
 
@@ -435,27 +468,27 @@ async def morninglist(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     rows = db.execute("SELECT chat_id, chat_type FROM morning_chats").fetchall()
     if not rows:
-        await update.effective_message.reply_text("❌ Abhi koi group/channel added nahi hai.")
+        await reply_auto(context, update.effective_message, "❌ Abhi koi group/channel added nahi hai.")
         return
     lines = ["🌞🌙 DAILY GREETING CHAT LIST\n"]
     lines += [f"📌 ID: {cid}\n📂 Type: {ctype}\n" for cid, ctype in rows]
-    await update.effective_message.reply_text("\n".join(lines))
+    await reply_auto(context, update.effective_message, "\n".join(lines))
 
 
 async def removemorning(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not await admin_required(update, context):
         return
     if not context.args:
-        await update.effective_message.reply_text("Usage: /removemorning CHAT_ID")
+        await reply_auto(context, update.effective_message, "Usage: /removemorning CHAT_ID")
         return
     try:
         chat_id = int(context.args[0])
     except ValueError:
-        await update.effective_message.reply_text("❌ Chat ID galat hai.")
+        await reply_auto(context, update.effective_message, "❌ Chat ID galat hai.")
         return
     cur = db.execute("DELETE FROM morning_chats WHERE chat_id=?", (chat_id,))
     db.commit()
-    await update.effective_message.reply_text(
+    await reply_auto(context, update.effective_message, 
         "✅ Group/channel daily greeting list se remove ho gaya." if cur.rowcount
         else "❌ Ye chat list mein nahi mila."
     )
@@ -467,21 +500,21 @@ async def removemorning(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def setmorning(update, context):
     if not await admin_required(update, context): return
     if not context.args or not valid_time(context.args[0]):
-        await update.effective_message.reply_text("Usage: /setmorning HH:MM  (example: /setmorning 07:00)")
+        await reply_auto(context, update.effective_message, "Usage: /setmorning HH:MM  (example: /setmorning 07:00)")
         return
     set_setting("morning_time", context.args[0])
     schedule_daily_jobs(context.application)
-    await update.effective_message.reply_text(f"✅ Good Morning time set: {context.args[0]} IST")
+    await reply_auto(context, update.effective_message, f"✅ Good Morning time set: {context.args[0]} IST")
 
 
 async def setnight(update, context):
     if not await admin_required(update, context): return
     if not context.args or not valid_time(context.args[0]):
-        await update.effective_message.reply_text("Usage: /setnight HH:MM  (example: /setnight 23:00)")
+        await reply_auto(context, update.effective_message, "Usage: /setnight HH:MM  (example: /setnight 23:00)")
         return
     set_setting("night_time", context.args[0])
     schedule_daily_jobs(context.application)
-    await update.effective_message.reply_text(f"✅ Good Night time set: {context.args[0]} IST")
+    await reply_auto(context, update.effective_message, f"✅ Good Night time set: {context.args[0]} IST")
 
 
 def valid_time(value):
@@ -495,7 +528,7 @@ def valid_time(value):
 async def greeting_switch(update, context, which, enabled):
     if not await admin_required(update, context): return
     set_setting(which + "_enabled", "1" if enabled else "0")
-    await update.effective_message.reply_text(
+    await reply_auto(context, update.effective_message, 
         f"✅ {which.title()} messages {'ON' if enabled else 'OFF'}."
     )
 
@@ -507,79 +540,117 @@ async def nightoff(update, context): await greeting_switch(update, context, "nig
 
 
 async def autodelete(update, context):
-    if not await admin_required(update, context): return
+    if not await admin_required(update, context):
+        return
     chat = update.effective_chat
     if chat.type not in ("group", "supergroup"):
-        await update.effective_message.reply_text("❌ Is command ko group mein use karein.")
+        await reply_auto(context, update.effective_message, "❌ Is command ko group mein use karein.")
         return
-    if not context.args or context.args[0].lower() not in ("on", "off"):
-        await update.effective_message.reply_text("Usage: /autodelete on  ya  /autodelete off")
+
+    if not context.args:
+        await reply_auto(context, update.effective_message,
+                         "Usage: /autodelete MINUTES | /autodelete off | /autodelete status")
         return
-    update_chat_setting(chat.id, "auto_delete", 1 if context.args[0].lower() == "on" else 0)
-    await update.effective_message.reply_text(
-        f"✅ Group Auto Delete {context.args[0].upper()}."
-    )
+
+    value = context.args[0].lower()
+    if value == "status":
+        auto, seconds, _, _ = get_chat_settings(chat.id)
+        status = f"ON — {seconds // 60} minute(s)" if auto else "OFF"
+        await reply_auto(context, update.effective_message, f"🗑️ Auto Delete Status: {status}")
+        return
+
+    if value == "off":
+        update_chat_setting(chat.id, "auto_delete", 0)
+        await reply_auto(context, update.effective_message, "✅ Group Auto Delete OFF.")
+        return
+
+    # Backward compatibility: /autodelete on keeps the currently saved interval.
+    if value == "on":
+        _, seconds, _, _ = get_chat_settings(chat.id)
+        update_chat_setting(chat.id, "auto_delete", 1)
+        await reply_auto(context, update.effective_message,
+                         f"✅ Group Auto Delete ON — {seconds} seconds.")
+        return
+
+    if not value.isdigit():
+        await reply_auto(context, update.effective_message,
+                         "Usage: /autodelete 5 | 30 | 37 | 90 | off | status")
+        return
+
+    minutes = int(value)
+    if minutes < 1 or minutes > 2880:
+        await reply_auto(context, update.effective_message,
+                         "❌ Minutes 1 se 2880 tak rakhein (Telegram ki 48-hour limit).")
+        return
+
+    seconds = minutes * 60
+    update_chat_setting(chat.id, "delete_seconds", seconds)
+    update_chat_setting(chat.id, "auto_delete", 1)
+    await schedule_message_delete(context, update.effective_message)
+    await reply_auto(context, update.effective_message,
+                     f"✅ Group Auto Delete ON. Messages {minutes} minute(s) baad delete honge.")
+
 
 
 async def setdelete(update, context):
     if not await admin_required(update, context): return
     chat = update.effective_chat
     if chat.type not in ("group", "supergroup"):
-        await update.effective_message.reply_text("❌ Is command ko group mein use karein.")
+        await reply_auto(context, update.effective_message, "❌ Is command ko group mein use karein.")
         return
     if not context.args or not context.args[0].isdigit():
-        await update.effective_message.reply_text("Usage: /setdelete SECONDS  (example: /setdelete 172800)")
+        await reply_auto(context, update.effective_message, "Usage: /setdelete SECONDS  (example: /setdelete 172800)")
         return
     seconds = int(context.args[0])
     if not 5 <= seconds <= 172800:
-        await update.effective_message.reply_text("❌ Time 5 se 172800 seconds (48 hours) ke beech rakhein.")
+        await reply_auto(context, update.effective_message, "❌ Time 5 se 172800 seconds (48 hours) ke beech rakhein.")
         return
     update_chat_setting(chat.id, "delete_seconds", seconds)
-    await update.effective_message.reply_text(f"✅ Group messages {seconds} seconds baad delete honge (Auto Delete ON hona chahiye).")
+    await reply_auto(context, update.effective_message, f"✅ Group messages {seconds} seconds baad delete honge (Auto Delete ON hona chahiye).")
 
 
 async def setwelcome(update, context):
     if not await admin_required(update, context): return
     chat = update.effective_chat
     if chat.type not in ("group", "supergroup") or not context.args or not context.args[0].isdigit():
-        await update.effective_message.reply_text("Usage: /setwelcome SECONDS  (example: /setwelcome 30)")
+        await reply_auto(context, update.effective_message, "Usage: /setwelcome SECONDS  (example: /setwelcome 30)")
         return
     seconds = int(context.args[0])
     if not 0 <= seconds <= 172800:
-        await update.effective_message.reply_text("❌ 0 se 172800 seconds rakhein. 0 = auto delete OFF.")
+        await reply_auto(context, update.effective_message, "❌ 0 se 172800 seconds rakhein. 0 = auto delete OFF.")
         return
     update_chat_setting(chat.id, "welcome_seconds", seconds)
-    await update.effective_message.reply_text(f"✅ Join welcome auto-delete: {seconds} seconds. (0 = OFF)")
+    await reply_auto(context, update.effective_message, f"✅ Join welcome auto-delete: {seconds} seconds. (0 = OFF)")
 
 
 async def setfirst(update, context):
     if not await admin_required(update, context): return
     chat = update.effective_chat
     if chat.type not in ("group", "supergroup") or not context.args or not context.args[0].isdigit():
-        await update.effective_message.reply_text("Usage: /setfirst SECONDS  (example: /setfirst 15)")
+        await reply_auto(context, update.effective_message, "Usage: /setfirst SECONDS  (example: /setfirst 15)")
         return
     seconds = int(context.args[0])
     if not 0 <= seconds <= 172800:
-        await update.effective_message.reply_text("❌ 0 se 172800 seconds rakhein. 0 = auto delete OFF.")
+        await reply_auto(context, update.effective_message, "❌ 0 se 172800 seconds rakhein. 0 = auto delete OFF.")
         return
     update_chat_setting(chat.id, "first_seconds", seconds)
-    await update.effective_message.reply_text(f"✅ First-message reply delete time: {seconds} seconds. (0 = OFF)")
+    await reply_auto(context, update.effective_message, f"✅ First-message reply delete time: {seconds} seconds. (0 = OFF)")
 
 
 async def settings_command(update, context):
     if not await admin_required(update, context): return
     chat = update.effective_chat
     if chat.type not in ("group", "supergroup"):
-        await update.effective_message.reply_text("Ye command group mein use karein.")
+        await reply_auto(context, update.effective_message, "Ye command group mein use karein.")
         return
     auto, delete_s, welcome_s, first_s = get_chat_settings(chat.id)
-    await update.effective_message.reply_text(
+    await reply_auto(context, update.effective_message, 
         "⚙️ GROUP SETTINGS\n\n"
         f"🗑️ Auto Delete: {'ON' if auto else 'OFF'}\n"
         f"⏱️ Message Delete: {delete_s} sec\n"
         f"👋 Join Welcome Delete: {welcome_s} sec (0=OFF)\n"
         f"💬 First Reply Delete: {first_s} sec (0=OFF)\n\n"
-        "Commands:\n/autodelete on|off\n/setdelete seconds\n"
+        "Commands:\n/autodelete MINUTES|off|status\n/setdelete seconds\n"
         "/setwelcome seconds\n/setfirst seconds\n"
         "/setmorning HH:MM\n/setnight HH:MM"
     )
@@ -595,11 +666,32 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     if context.args:
         code = context.args[0].strip()
+        if code.startswith("web_"):
+            web_code = code[4:]
+            web_row = db.execute(
+                "SELECT url FROM website_links WHERE code=?", (web_code,)
+            ).fetchone()
+            if not web_row:
+                await reply_auto(context, update.effective_message, "❌ Website link nahi mila.")
+                return
+            original_url = web_row[0]
+            await reply_auto(
+                context, update.effective_message,
+                "╔══════════════════════════╗\n"
+                "       🌐 TEJAS LINK CONVERTER\n"
+                "╚══════════════════════════╝\n\n"
+                f"🔗 Original Website Link:\n{original_url}\n\n"
+                "💎 BY TEJAS BOT",
+                reply_markup=InlineKeyboardMarkup([
+                    [InlineKeyboardButton("🌐 OPEN WEBSITE", url=original_url)]
+                ])
+            )
+            return
         row = db.execute(
             "SELECT file_id, file_type, caption FROM files WHERE code=?", (code,)
         ).fetchone()
         if not row:
-            await update.effective_message.reply_text("❌ File nahi mili.")
+            await reply_auto(context, update.effective_message, "❌ File nahi mili.")
             return
         file_id, file_type, caption = row
         caption = caption or "❤️ TEJAS FILE BOT"
@@ -613,7 +705,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await context.bot.send_document(chat_id=update.effective_chat.id, document=file_id, caption=caption)
         return
 
-    await update.effective_message.reply_text(
+    await reply_auto(context, update.effective_message, 
         "╔══════════════════════════╗\n"
         "        💎 𝐖𝐄𝐋𝐂𝐎𝐌𝐄 💎\n"
         "╚══════════════════════════╝\n\n"
@@ -642,7 +734,8 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "👑 <b>𝐎𝐖𝐍𝐄𝐑 𝐏𝐀𝐍𝐄𝐋</b> <i>(Owner only)</i>\n"
         "└ <code>/admin</code>   — Open premium dashboard\n\n"
         "📁 <b>𝐅𝐈𝐋𝐄 𝐌𝐀𝐍𝐀𝐆𝐄𝐌𝐄𝐍𝐓</b>\n"
-        "└ Send a file to the bot in private chat to save it and get a share link.\n\n"
+        "├ Owner: send a file in the bot private DM to save it and get a share link.\n"
+        "└ Owner: send a website URL in private DM to get a Telegram deep link.\n\n"
         "🌞 <b>𝐌𝐎𝐑𝐍𝐈𝐍𝐆 / 𝐍𝐈𝐆𝐇𝐓</b>\n"
         "├ <code>/addmorning</code> — Add this group\n"
         "├ <code>/addchannel @username</code> — Add a channel\n"
@@ -654,7 +747,7 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "└ <code>/nighton</code> / <code>/nightoff</code>\n\n"
         "⚙️ <b>𝐆𝐑𝐎𝐔𝐏 𝐒𝐄𝐓𝐓𝐈𝐍𝐆𝐒</b>\n"
         "├ <code>/settings</code> — View group settings\n"
-        "├ <code>/autodelete on|off</code> — Toggle auto-delete\n"
+        "├ <code>/autodelete MINUTES|off|status</code> — Auto-delete timer\n"
         "├ <code>/setdelete SECONDS</code> — Message delete timer\n"
         "├ <code>/setwelcome SECONDS</code> — Welcome delete timer\n"
         "└ <code>/setfirst SECONDS</code> — First-reply delete timer\n\n"
@@ -662,20 +755,21 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "├ <code>/aichat on|off</code> — Main AI switch\n"
         "├ <code>/ainormal on|off</code> — Normal message replies\n"
         "├ <code>/aimention on|off</code> — Mention/reply triggers\n"
-        "└ <code>/aistatus</code> — View AI settings\n\n"
+        "├ <code>/aistatus</code> — View AI settings\n"
+        "└ <code>/aimode</code> — friendly/funny/romantic/attitude/gaming\n\n"
         "📝 <b>𝐄𝐗𝐀𝐌𝐏𝐋𝐄𝐒</b>\n"
         "<code>/setmorning 07:30</code>  •  <code>/setnight 22:30</code>\n"
-        "<code>/autodelete on</code>  •  <code>/setdelete 3600</code>\n"
+        "<code>/autodelete 5</code>  •  <code>/autodelete status</code>\n"
         "<code>/setwelcome 30</code>  •  <code>/setfirst 15</code>\n\n"
         "━━━━━━━━━━━━━━━━━━━━━━\n"
         "💡 <i>Time seconds mein set karein. 0 = welcome/first reply auto-delete OFF.</i>\n"
         "🔐 <i>Admin commands sirf bot owner use kar sakta hai.</i>\n"
         "👑 <b>𝐏𝐎𝐖𝐄𝐑𝐄𝐃 𝐁𝐘 𝐓𝐄𝐉𝐀𝐒 𝐅𝐅 𝟎𝟏</b>"
     )
-    await update.effective_message.reply_text(help_text, parse_mode="HTML", disable_web_page_preview=True)
+    await reply_auto(context, update.effective_message, help_text, parse_mode="HTML", disable_web_page_preview=True)
 
 async def myid(update, context):
-    await update.effective_message.reply_text(
+    await reply_auto(context, update.effective_message, 
         f"Your Telegram ID: {update.effective_user.id}\nChat ID: {update.effective_chat.id}"
     )
 
@@ -696,23 +790,37 @@ def ai_is_enabled(key):
     return get_setting(key, "0") == "1"
 
 
+def premium_bold_latin(text):
+    # Convert Latin letters and digits to mathematical bold; leave Devanagari and punctuation readable.
+    out = []
+    for char in text:
+        code = ord(char)
+        if "A" <= char <= "Z":
+            out.append(chr(0x1D400 + code - ord("A")))
+        elif "a" <= char <= "z":
+            out.append(chr(0x1D41A + code - ord("a")))
+        elif "0" <= char <= "9":
+            out.append(chr(0x1D7CE + code - ord("0")))
+        else:
+            out.append(char)
+    return "".join(out)
+
+
 def format_ai_reply(answer):
     answer = (answer or "").strip()
-    # Keep enough room for the decorative header/footer within Telegram's limit.
     answer = answer[:3300]
+    styled_answer = premium_bold_latin(answer)
     return (
         "╔════════════════════════════╗\n"
         "       👑 𝗧𝗘𝗝𝗔𝗦 𝗔𝗜\n"
         "          𝗔𝗦𝗦𝗜𝗦𝗧𝗔𝗡𝗧\n"
         "╠════════════════════════════╣\n\n"
-        f"{answer}\n\n"
+        f"{styled_answer}\n\n"
         "╠════════════════════════════╣\n"
         "       ⚡ 𝗣𝗢𝗪𝗘𝗥𝗘𝗗 𝗕𝗬\n"
         "          𝗧𝗘𝗝𝗔𝗦 𝗙𝗙\n"
         "╚════════════════════════════╝"
     )
-
-
 def request_ai_answer(user_text, user_name):
     api_key = os.getenv("GROQ_API_KEY")
     if not api_key:
@@ -724,9 +832,14 @@ def request_ai_answer(user_text, user_name):
             {
                 "role": "system",
                 "content": (
-                    "You are TEJAS AI ASSISTANT, a friendly and helpful Telegram group assistant. "
-                    "Reply in natural Hinglish only: Hindi language written using English/Roman letters. "
-                    "Do not use Devanagari or Urdu script. Be warm, clear, concise, and useful. "
+                    "You are TEJAS AI ASSISTANT, a friendly, funny, emotionally aware Telegram assistant. "
+                    "Reply in natural Hinglish (Hindi written in Roman letters) unless the user clearly prefers English. "
+                    "Be conversational, helpful, respectful, and concise. Use light comedy and smart jokes when appropriate. "
+                    "Never force jokes into serious or sensitive conversations. "
+                    f"Current personality mode: {get_setting('ai_personality_mode', 'friendly')}. "
+                    "Adapt your tone to this mode: friendly = warm friend; funny = playful comedy; "
+                    "romantic = gentle romantic-themed poetry or sweet, respectful compliments, without relationship roleplay; "
+                    "attitude = confident and witty but never abusive; gaming = enthusiastic gaming friend. "
                     "Do not add your own decorative box/header/footer; the bot adds that separately. "
                     "Do not claim to perform actions you cannot perform."
                 ),
@@ -760,13 +873,13 @@ async def ai_toggle_command(update, context, setting_key, label):
     if not await admin_required(update, context):
         return
     if not context.args or context.args[0].lower() not in ("on", "off"):
-        await update.effective_message.reply_text(
+        await reply_auto(context, update.effective_message, 
             f"Usage: /{label} on  ya  /{label} off"
         )
         return
     enabled = context.args[0].lower() == "on"
     set_setting(setting_key, "1" if enabled else "0")
-    await update.effective_message.reply_text(
+    await reply_auto(context, update.effective_message, 
         f"✅ {label.upper()} {'ON' if enabled else 'OFF'}."
     )
 
@@ -786,7 +899,7 @@ async def aimention_command(update, context):
 async def ai_status_command(update, context):
     if not await admin_required(update, context):
         return
-    await update.effective_message.reply_text(
+    await reply_auto(context, update.effective_message, 
         "╔════════════════════════════╗\n"
         "       🤖 TEJAS AI SETTINGS\n"
         "╚════════════════════════════╝\n\n"
@@ -797,6 +910,28 @@ async def ai_status_command(update, context):
     )
 
 
+
+
+async def aimode_command(update, context):
+    if not await admin_required(update, context):
+        return
+    allowed = {"friendly", "funny", "romantic", "attitude", "gaming"}
+    if not context.args:
+        current = get_setting("ai_personality_mode", "friendly")
+        await reply_auto(
+            context, update.effective_message,
+            f"🤖 Current AI mode: {current}\nUse: /aimode friendly|funny|romantic|attitude|gaming"
+        )
+        return
+    mode = context.args[0].lower()
+    if mode not in allowed:
+        await reply_auto(
+            context, update.effective_message,
+            "❌ Mode choose karein: friendly, funny, romantic, attitude, gaming"
+        )
+        return
+    set_setting("ai_personality_mode", mode)
+    await reply_auto(context, update.effective_message, f"✅ TEJAS AI personality mode: {mode.upper()}")
 async def ai_chat_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     msg = update.effective_message
     chat = update.effective_chat
@@ -845,27 +980,32 @@ async def ai_chat_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         answer = await asyncio.to_thread(
             request_ai_answer, prompt, display_name(user)
         )
-        await msg.reply_text(format_ai_reply(answer))
+        await reply_auto(context, msg, format_ai_reply(answer))
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode("utf-8", errors="ignore")[:500]
         logger.error("Groq AI API HTTP error %s: %s", exc.code, detail)
-        await msg.reply_text("😕 AI service abhi response nahi de pa rahi. Thodi der baad try karo.")
+        await reply_auto(context, msg, "😕 AI service abhi response nahi de pa rahi. Thodi der baad try karo.")
     except Exception:
         logger.exception("TEJAS AI reply failed")
         if not os.getenv("GROQ_API_KEY"):
-            await msg.reply_text("⚠️ Owner ko Railway Variables mein GROQ_API_KEY set karni hogi.")
+            await reply_auto(context, msg, "⚠️ Owner ko Railway Variables mein GROQ_API_KEY set karni hogi.")
         else:
-            await msg.reply_text("😕 AI se reply lene mein problem aayi. Thodi der baad try karo.")
+            await reply_auto(context, msg, "😕 AI se reply lene mein problem aayi. Thodi der baad try karo.")
 
 
 # =========================================================
 # RECEIVE FILES
 # =========================================================
 async def receive_file(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if not is_admin(update):
-        await update.effective_message.reply_text("⛔ Only Admin Can Upload Files.")
+    # File links are created only when the owner sends a file in the bot's private DM.
+    if not update.effective_user or update.effective_user.id != ADMIN_ID:
         return
+    if not update.effective_chat or update.effective_chat.type != "private":
+        return
+
     msg = update.effective_message
+    if not msg:
+        return
     if msg.document:
         file_id, file_type = msg.document.file_id, "document"
     elif msg.video:
@@ -885,7 +1025,8 @@ async def receive_file(update: Update, context: ContextTypes.DEFAULT_TYPE):
     db.commit()
     bot_username = (await context.bot.get_me()).username
     link = f"https://t.me/{bot_username}?start={code}"
-    await msg.reply_text(
+    await reply_auto(
+        context, msg,
         "╔══════════════════════╗\n"
         "       ✅ FILE SAVED\n"
         "╚══════════════════════╝\n\n"
@@ -893,7 +1034,42 @@ async def receive_file(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
 
 
-# =========================================================
+async def website_link_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    # Website conversion is available only in the owner's private bot DM.
+    if not update.effective_user or update.effective_user.id != ADMIN_ID:
+        return
+    if not update.effective_chat or update.effective_chat.type != "private":
+        return
+    msg = update.effective_message
+    if not msg or not msg.text or msg.text.startswith("/"):
+        return
+
+    candidate = msg.text.strip()
+    try:
+        parsed = urlsplit(candidate)
+        if parsed.scheme not in ("http", "https") or not parsed.netloc:
+            return
+    except Exception:
+        return
+
+    code = uuid.uuid4().hex[:10]
+    db.execute(
+        "INSERT INTO website_links(code, url, created_at) VALUES (?, ?, ?)",
+        (code, candidate, datetime.now(IST).isoformat()),
+    )
+    db.commit()
+    bot_username = (await context.bot.get_me()).username
+    deep_link = f"https://t.me/{bot_username}?start=web_{code}"
+    context.user_data["skip_ai_once"] = True
+    await reply_auto(
+        context, msg,
+        "╔════════════════════════════╗\n"
+        "       🌐 WEBSITE LINK READY\n"
+        "╚════════════════════════════╝\n\n"
+        f"🔗 TELEGRAM DEEP LINK:\n{deep_link}\n\n"
+        "Koi bhi is Telegram link ko open karega to pehle TEJAS BOT khulega, "
+        "phir original website link milega.\n\n💎 BY TEJAS BOT"
+    )
 # GROUP MEMBER JOIN + FIRST MESSAGE + AUTO DELETE
 # =========================================================
 async def group_activity(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -905,24 +1081,28 @@ async def group_activity(update: Update, context: ContextTypes.DEFAULT_TYPE):
     ensure_chat_settings(chat.id)
     auto, delete_seconds, welcome_seconds, first_seconds = get_chat_settings(chat.id)
 
-    # New member joined: premium welcome
+    # Every incoming group message is eligible: text, commands, media and service messages.
+    if auto and delete_seconds > 0:
+        asyncio.create_task(delete_later(context.bot, chat.id, msg.message_id, delete_seconds))
+
+    # New member joined: retain the existing premium welcome behavior.
     if msg.new_chat_members:
         for member in msg.new_chat_members:
             if member.is_bot:
                 continue
-            welcome = await context.bot.send_message(
+            welcome = await send_group_message(
+                context,
                 chat_id=chat.id,
                 text=welcome_text(member, chat.title or "TEJAS FF CHAT GROUP"),
                 reply_markup=SOCIAL_BUTTONS,
             )
             if welcome_seconds > 0:
-                asyncio.create_task(delete_later(context.bot, chat.id, welcome.message_id, welcome_seconds))
-        # Join service message can be deleted too when auto-delete is enabled.
-        if auto:
-            asyncio.create_task(delete_later(context.bot, chat.id, msg.message_id, delete_seconds))
+                asyncio.create_task(
+                    delete_later(context.bot, chat.id, welcome.message_id, welcome_seconds)
+                )
         return
 
-    # Do not process bot messages or commands as a member's first message.
+    # Keep the existing first-message greeting; commands do not count as first messages.
     if msg.from_user and not msg.from_user.is_bot:
         if msg.text and msg.text.startswith("/"):
             return
@@ -939,18 +1119,17 @@ async def group_activity(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 (chat.id, user.id),
             )
             db.commit()
-            reply = await context.bot.send_message(
+            reply = await send_group_message(
+                context,
                 chat_id=chat.id,
                 text=first_message_text(user),
                 reply_markup=SOCIAL_BUTTONS,
             )
             if first_seconds > 0:
-                asyncio.create_task(delete_later(context.bot, chat.id, reply.message_id, first_seconds))
+                asyncio.create_task(
+                    delete_later(context.bot, chat.id, reply.message_id, first_seconds)
+                )
 
-    # Auto-delete member messages (all message types) when enabled.
-    if auto and msg.from_user and not msg.from_user.is_bot:
-        if delete_seconds > 0:
-            asyncio.create_task(delete_later(context.bot, chat.id, msg.message_id, delete_seconds))
 
 
 # =========================================================
@@ -986,7 +1165,7 @@ def dashboard_text():
 
 async def admin_panel(update, context):
     if not await admin_required(update, context): return
-    await update.effective_message.reply_text(dashboard_text(), reply_markup=dashboard_keyboard())
+    await reply_auto(context, update.effective_message, dashboard_text(), reply_markup=dashboard_keyboard())
 
 
 async def buttons(update, context):
@@ -1015,10 +1194,10 @@ async def buttons(update, context):
     elif data == "settings_help":
         await query.edit_message_text(
             "⚙️ GROUP AUTO DELETE & WELCOME\n\n"
-            "/autodelete on|off\n/setdelete SECONDS\n"
+            "/autodelete MINUTES|off|status\n/setdelete SECONDS\n"
             "/setwelcome SECONDS\n/setfirst SECONDS\n/settings\n\n"
             "🤖 AI CONTROLS (Owner only)\n"
-            "/aichat on|off\n/ainormal on|off\n/aimention on|off\n/aistatus\n\n"
+            "/aichat on|off\n/ainormal on|off\n/aimention on|off\n/aistatus\n/aimode friendly|funny|romantic|attitude|gaming\n\n"
             "Note: Bot ko group admin banayein aur Delete Messages permission dein.",
             reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Back", callback_data="home")]])
         )
@@ -1058,7 +1237,7 @@ async def buttons(update, context):
 
     elif data == "search":
         context.user_data["search_mode"] = True
-        await query.message.reply_text("🔍 File ka code ya caption bhejo.")
+        await reply_auto(context, query.message, "🔍 File ka code ya caption bhejo.")
 
 
 async def search_text(update, context):
@@ -1072,13 +1251,13 @@ async def search_text(update, context):
         (f"%{keyword}%", f"%{keyword}%"),
     ).fetchall()
     if not rows:
-        await update.effective_message.reply_text("❌ Koi file nahi mili.")
+        await reply_auto(context, update.effective_message, "❌ Koi file nahi mili.")
         return
     keys = [
         [InlineKeyboardButton(f"🗑️ {(caption or 'File')[:20]}", callback_data=f"delete_{code}")]
         for code, caption in rows
     ]
-    await update.effective_message.reply_text("🔍 SEARCH RESULTS:", reply_markup=InlineKeyboardMarkup(keys))
+    await reply_auto(context, update.effective_message, "🔍 SEARCH RESULTS:", reply_markup=InlineKeyboardMarkup(keys))
 
 
 async def error_handler(update, context):
@@ -1111,6 +1290,7 @@ def main():
         ("settings", settings_command),
         ("aichat", aichat_command), ("ainormal", ainormal_command),
         ("aimention", aimention_command), ("aistatus", ai_status_command),
+        ("aimode", aimode_command),
     ]
     for command, callback in commands:
         app.add_handler(CommandHandler(command, callback))
@@ -1118,9 +1298,13 @@ def main():
     app.add_handler(CallbackQueryHandler(buttons))
 
     # Group activity runs before file receiver; file receiver is in handler group 1.
-    app.add_handler(MessageHandler(filters.ALL, group_activity), group=0)
+    app.add_handler(MessageHandler(filters.ALL, group_activity), group=-1)
     app.add_handler(
         MessageHandler(filters.Document.ALL | filters.VIDEO | filters.AUDIO | filters.PHOTO, receive_file),
+        group=1,
+    )
+    app.add_handler(
+        MessageHandler(filters.TEXT & ~filters.COMMAND, website_link_handler),
         group=1,
     )
     app.add_handler(
