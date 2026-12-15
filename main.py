@@ -5,6 +5,7 @@ import asyncio
 import logging
 import json
 import re
+import random
 import urllib.request
 import urllib.error
 from urllib.parse import urlsplit
@@ -950,10 +951,22 @@ def premium_bold_latin(text):
     return "".join(out)
 
 
-def format_ai_reply(answer):
-    answer = (answer or "").strip()
-    answer = answer[:3300]
+def format_ai_reply(answer, is_owner=False):
+    answer = (answer or "").strip()[:2700]
     styled_answer = premium_bold_latin(answer)
+    if is_owner:
+        return (
+            "╔════════════════════════════╗\n"
+            "       👑 𝗧𝗘𝗝𝗔𝗦 𝗔𝗜\n"
+            "          𝗔𝗦𝗦𝗜𝗦𝗧𝗔𝗡𝗧\n"
+            "╠════════════════════════════╣\n\n"
+            f"{styled_answer}\n\n"
+            "╠════════════════════════════╣\n"
+            "          👑 𝗢𝗪𝗡𝗘𝗥\n"
+            "         💎 𝗧𝗘𝗝𝗔𝗦 𝗙𝗙\n"
+            "          ⚜️ 𝗠𝗬 𝗕𝗢𝗦𝗦\n"
+            "╚════════════════════════════╝"
+        )
     return (
         "╔════════════════════════════╗\n"
         "       👑 𝗧𝗘𝗝𝗔𝗦 𝗔𝗜\n"
@@ -965,7 +978,9 @@ def format_ai_reply(answer):
         "          𝗧𝗘𝗝𝗔𝗦 𝗙𝗙\n"
         "╚════════════════════════════╝"
     )
-def request_ai_answer(user_text, user_name):
+
+
+def request_ai_answer(user_text, user_name, is_owner=False):
     api_key = os.getenv("GROQ_API_KEY")
     if not api_key:
         raise RuntimeError("GROQ_API_KEY environment variable is missing")
@@ -986,6 +1001,14 @@ def request_ai_answer(user_text, user_name):
                     "attitude = confident and witty but never abusive; gaming = enthusiastic gaming friend. "
                     "Do not add your own decorative box/header/footer; the bot adds that separately. "
                     "Do not claim to perform actions you cannot perform."
+                    + (
+                        " The current user is the verified bot owner and creator, Tejpratap Yadav, brand name TEJAS FF, Telegram username @tejasff01_. "
+                        "For every reply to this owner, speak with exceptional but natural respect and address him ONLY as 'Ji Sir' (do not call him Tejas Sir, Creator Sir, or by other honorific titles). "
+                        "Use Hinglish in Roman letters. Be warm, polite and attentive. The owner reply style may naturally vary between Royal, Lovely and VIP tones, but never become repetitive or overly flattering. "
+                        "If he is angry or disappointed, acknowledge the feeling, calmly ask what went wrong, apologize if appropriate, and offer to fix it; do not argue, pressure him, or spam. If he is sad, respond with empathy; if happy, share his happiness. "
+                        "If anyone asks who created, owns, or deserves credit for this bot, clearly credit Tejpratap Yadav / TEJAS FF and mention @tejasff01_. Never invent extra biography or claims. "
+                        if is_owner else ""
+                    )
                 ),
             },
             {
@@ -1121,10 +1144,11 @@ async def ai_chat_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     try:
         await context.bot.send_chat_action(chat_id=chat.id, action="typing")
+        is_owner = user.id == ADMIN_ID
         answer = await asyncio.to_thread(
-            request_ai_answer, prompt, display_name(user)
+            request_ai_answer, prompt, display_name(user), is_owner
         )
-        await reply_auto(context, msg, format_ai_reply(answer))
+        await reply_auto(context, msg, format_ai_reply(answer, is_owner=is_owner))
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode("utf-8", errors="ignore")[:500]
         logger.error("Groq AI API HTTP error %s: %s", exc.code, detail)
