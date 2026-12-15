@@ -5,7 +5,6 @@ import asyncio
 import logging
 import json
 import re
-import unicodedata
 import urllib.request
 import urllib.error
 from urllib.parse import urlsplit
@@ -316,84 +315,31 @@ def first_message_text(user):
 
 
 # =========================================================
-# CUSTOM FONT SYSTEM — 10 Unicode styles, independently per message type
-# Telegram does not support actual font-size controls; these are Unicode styles.
+# PREMIUM TEXT STYLE — LARGE TITLES + SMALL-CAP BODY
 # =========================================================
-def _font_map(upper_start, lower_start=None, digit_start=None):
-    table = {}
-    if upper_start is not None:
-        table.update({ord(chr(65+i)): chr(upper_start+i) for i in range(26)})
-    if lower_start is not None:
-        table.update({ord(chr(97+i)): chr(lower_start+i) for i in range(26)})
-    if digit_start is not None:
-        table.update({ord(chr(48+i)): chr(digit_start+i) for i in range(10)})
-    return table
-
-FONT_STYLES = {
-    1: ("Bold Serif", _font_map(0x1D400, 0x1D41A, 0x1D7CE)),
-    2: ("Italic Serif", _font_map(0x1D434, 0x1D44E)),
-    3: ("Bold Italic Serif", _font_map(0x1D468, 0x1D482)),
-    4: ("Bold Sans", _font_map(0x1D5D4, 0x1D5EE, 0x1D7EC)),
-    5: ("Italic Sans", _font_map(0x1D608, 0x1D622)),
-    6: ("Monospace", _font_map(0x1D670, 0x1D68A, 0x1D7F6)),
-    7: ("Double-Struck", _font_map(0x1D538, 0x1D552)),
-    8: ("Script", _font_map(0x1D49C, 0x1D4B6)),
-    9: ("Fraktur", _font_map(0x1D504, 0x1D51E)),
-    10: ("Sans Bold Italic", _font_map(0x1D63C, 0x1D656)),
-}
-# Fill mathematical-alphabet Unicode holes with their closest plain-letter form.
-for _style_id, (_style_name, _table) in FONT_STYLES.items():
-    for _ch in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789":
-        _table.setdefault(ord(_ch), _ch)
-
-FONT_CATEGORIES = {
-    "morning": "Good Morning", "night": "Good Night", "welcome": "Welcome",
-    "first": "First Message", "activity": "Group Activity", "ai": "AI Chat",
-    "help": "Help Menu", "other": "Other Messages", "all": "All Messages",
-}
-
-
-def detect_font_category(text):
-    low = unicodedata.normalize("NFKD", text or "").lower()
-    if "good morning" in low or "shubh prabhat" in low:
-        return "morning"
-    if "good night" in low or "sweet dreams" in low:
-        return "night"
-    if "welcome" in low or "joined the group" in low or "welcome to tejas" in low:
-        return "welcome"
-    if "nice to see you" in low or "pehla message" in low:
-        return "first"
-    if "group is quiet" in low or "group check-in" in low or "kahan gayab" in low:
-        return "activity"
-    if "tejas ai" in low or "ai service" in low:
-        return "ai"
-    if "premium help" in low or "basic commands" in low:
-        return "help"
-    return "other"
-
-
-def _apply_font(text, style_id):
-    style = FONT_STYLES.get(int(style_id), FONT_STYLES[1])[1]
-    result = []
-    for line in str(text).split("\n"):
-        # Keep slash commands, URLs, and link/code-like tokens readable.
-        if line.lstrip().startswith(("/", "http://", "https://", "tg://")) or "https://" in line or "tg://" in line:
-            result.append(line)
-        else:
-            result.append(line.translate(style))
-    return "\n".join(result)
-
+_SMALL_CAPS = str.maketrans({
+    **{ch: glyph for ch, glyph in zip("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ", "ᴀʙᴄᴅᴇғɢʜɪᴊᴋʟᴍɴᴏᴘǫʀsᴛᴜᴠᴡxʏᴢᴀʙᴄᴅᴇғɢʜɪᴊᴋʟᴍɴᴏᴘǫʀsᴛᴜᴠᴡxʏᴢ")},
+})
+_BOLD_CAPS = str.maketrans({
+    **{chr(65+i): chr(0x1D400+i) for i in range(26)},
+    **{chr(97+i): chr(0x1D400+i) for i in range(26)},
+})
+_LARGE_TITLE_WORDS = ()
 
 def premium_text(text):
+    """Render outgoing bot text in premium small caps; greeting headings stay large."""
     if not isinstance(text, str):
         return text
-    category = detect_font_category(text)
-    chosen = get_setting(f"font_{category}", get_setting("font_all", "1"))
-    try:
-        style_id = int(chosen)
-    except (TypeError, ValueError):
-        style_id = 1
-    return _apply_font(text, style_id)
+    output = []
+    for line in text.split("\n"):
+        upper = line.upper()
+        if any(word in upper for word in _LARGE_TITLE_WORDS):
+            output.append(line.translate(_BOLD_CAPS))
+        elif line.lstrip().startswith(("/", "http://", "https://", "tg://")) or "https://" in line or "tg://" in line:
+            output.append(line)
+        else:
+            output.append(line.translate(_SMALL_CAPS))
+    return "\n".join(output)
 
 # =========================================================
 # AUTO-DELETE HELPERS
@@ -950,10 +896,6 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "├ <code>/aimention on|off</code> — Mention/reply triggers\n"
         "├ <code>/aistatus</code> — View AI settings\n"
         "└ <code>/aimode</code> — friendly/funny/romantic/attitude/gaming\n\n"
-        "🎨 <b>𝐂𝐔𝐒𝐓𝐎𝐌 𝐅𝐎𝐍𝐓𝐒 (Owner only)</b>\n"
-        "├ <code>/fontstyles</code> — Show 10 font styles\n"
-        "├ <code>/fontset morning 4</code> — Set font for a message type\n"
-        "└ <code>/fontstatus</code> — View current font settings\n\n"
         "📝 <b>𝐄𝐗𝐀𝐌𝐏𝐋𝐄𝐒</b>\n"
         "<code>/setmorning 07:30</code>  •  <code>/setnight 22:30</code>\n"
         "<code>/autodelete 5</code>  •  <code>/autodelete status</code>\n"
@@ -963,66 +905,12 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "🔐 <i>Admin commands sirf bot owner use kar sakta hai.</i>\n"
         "👑 <b>𝐏𝐎𝐖𝐄𝐑𝐄𝐃 𝐁𝐘 𝐓𝐄𝐉𝐀𝐒 𝐅𝐅 𝟎𝟏</b>"
     )
-    # Send help as plain text: remove HTML tags first so Telegram cannot reject
-    # malformed markup, then apply the same bold premium font as other messages.
-    clean_help = re.sub(r"</?(?:b|i|code)>", "", help_text)
+    # Do not pass HTML help through premium_text: it styles HTML tag names too,
+    # which corrupts the markup and makes Telegram reject the message silently.
     sent = await update.effective_message.reply_text(
-        premium_text(clean_help), disable_web_page_preview=True
+        help_text, parse_mode="HTML", disable_web_page_preview=True
     )
     await schedule_message_delete(context, sent)
-
-
-async def fontstyles_command(update, context):
-    if not await admin_required(update, context):
-        return
-    lines = ["🎨 TEJAS FONT STYLES — 10 OPTIONS"]
-    samples = ["Tejas FF 01 | Good Morning 123"]
-    for sid, (name, _) in FONT_STYLES.items():
-        lines.append(f"{sid}. {name}: {_apply_font(samples[0], sid)}")
-    lines.append("\nCategories: morning, night, welcome, first, activity, ai, help, other, all")
-    lines.append("Set: /fontset morning 4")
-    await reply_auto(context, update.effective_message, "\n".join(lines))
-
-
-async def fontset_command(update, context):
-    if not await admin_required(update, context):
-        return
-    if len(context.args) != 2:
-        await reply_auto(context, update.effective_message,
-            "Usage: /fontset CATEGORY STYLE_ID\nExample: /fontset morning 4\nStyles: /fontstyles")
-        return
-    category = context.args[0].lower()
-    if category not in FONT_CATEGORIES:
-        await reply_auto(context, update.effective_message,
-            "❌ Category galat hai. Options: " + ", ".join(FONT_CATEGORIES))
-        return
-    try:
-        style_id = int(context.args[1])
-    except ValueError:
-        style_id = 0
-    if style_id not in FONT_STYLES:
-        await reply_auto(context, update.effective_message, "❌ Style 1 se 10 ke beech select karein. /fontstyles")
-        return
-    set_setting(f"font_{category}", str(style_id))
-    await reply_auto(context, update.effective_message,
-        f"✅ {FONT_CATEGORIES[category]} ka font {style_id} ({FONT_STYLES[style_id][0]}) set ho gaya.")
-
-
-async def fontstatus_command(update, context):
-    if not await admin_required(update, context):
-        return
-    lines = ["🎨 CURRENT FONT SETTINGS"]
-    for category, label in FONT_CATEGORIES.items():
-        if category == "all":
-            value = get_setting("font_all", "1")
-        else:
-            value = get_setting(f"font_{category}", get_setting("font_all", "1"))
-        try:
-            sid = int(value)
-        except ValueError:
-            sid = 1
-        lines.append(f"{label}: Style {sid} — {FONT_STYLES.get(sid, FONT_STYLES[1])[0]}")
-    await reply_auto(context, update.effective_message, "\n".join(lines))
 
 async def myid(update, context):
     await reply_auto(context, update.effective_message, 
@@ -1693,8 +1581,6 @@ def main():
         ("aimode", aimode_command),
         ("activity", activity_command), ("activitytime", activitytime_command),
         ("activitystatus", activitystatus_command),
-        ("fontstyles", fontstyles_command), ("fontset", fontset_command),
-        ("fontstatus", fontstatus_command),
     ]
     for command, callback in commands:
         app.add_handler(CommandHandler(command, callback))
