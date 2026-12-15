@@ -28,12 +28,12 @@ DB_PATH = os.getenv("DB_PATH", "files.db")
 # Social links provided by you
 SOCIAL_BUTTONS = InlineKeyboardMarkup([
     [
-        InlineKeyboardButton("📸 𝗜𝗻𝘀𝘁𝗮𝗴𝗿𝗮𝗺", url="https://www.instagram.com/tejasff01._?jplx=dHptbGIyZHB0MXVr"),
-        InlineKeyboardButton("▶️ 𝗬𝗼𝘂𝗧𝘂𝗯𝗲", url="https://youtube.com/@tejasff01?si=iJP2qeQ0VHQ0osV_"),
+        InlineKeyboardButton("📸 Instagram", url="https://www.instagram.com/tejasff01._?jplx=dHptbGIyZHB0MXVr"),
+        InlineKeyboardButton("▶️ YouTube", url="https://youtube.com/@tejasff01?si=iJP2qeQ0VHQ0osV_"),
     ],
     [
-        InlineKeyboardButton("✈️ 𝗧𝗲𝗹𝗲𝗴𝗿𝗮𝗺 𝗚𝗿𝗼𝘂𝗽", url="https://t.me/+vYHBLIlXugozMGE1"),
-        InlineKeyboardButton("💚 𝗪𝗵𝗮𝘁𝘀𝗔𝗽𝗽 𝗖𝗵𝗮𝗻𝗻𝗲𝗹", url="https://whatsapp.com/channel/0029Vb6xC0P1noz6iDY3qV3k"),
+        InlineKeyboardButton("✈️ Telegram Group", url="https://t.me/+vYHBLIlXugozMGE1"),
+        InlineKeyboardButton("💚 WhatsApp Channel", url="https://whatsapp.com/channel/0029Vb6xC0P1noz6iDY3qV3k"),
     ],
 ])
 
@@ -78,6 +78,12 @@ def init_database():
     db.execute("""CREATE TABLE IF NOT EXISTS bot_settings (
         setting_key TEXT PRIMARY KEY,
         setting_value TEXT NOT NULL
+    )""")
+    db.execute("""CREATE TABLE IF NOT EXISTS group_activity_settings (
+        chat_id INTEGER PRIMARY KEY,
+        enabled INTEGER DEFAULT 0,
+        inactivity_minutes INTEGER DEFAULT 30,
+        last_activity TEXT
     )""")
     defaults = {
         "morning_time": "07:00",
@@ -156,7 +162,7 @@ async def admin_required(update, context):
 # =========================================================
 MORNING_MESSAGES = [
 """╔══════════════════════════╗
-       🌞 GOOD MORNING 🌞
+       🌞 𝐆𝐎𝐎𝐃 𝐌𝐎𝐑𝐍𝐈𝐍𝐆 🌞
 ╚══════════════════════════╝
 
 🌹 Har subah ek nayi umeed lekar aati hai,
@@ -169,7 +175,7 @@ Aapka har din roshan ho!
        👑 BY TEJAS BOT
 ━━━━━━━━━━━━━━━━━━━━""",
 """╔══════════════════════════╗
-       ☀️ HAVE A NICE DAY ☀️
+       ☀️ 𝐇𝐀𝐕𝐄 𝐀 𝐍𝐈𝐂𝐄 𝐃𝐀𝐘 ☀️
 ╚══════════════════════════╝
 
 🌸 Phoolon ki tarah mehakti rahe zindagi,
@@ -182,7 +188,7 @@ Aapki har subah khaas bani rahe!
        👑 BY TEJAS BOT
 ━━━━━━━━━━━━━━━━━━━━""",
 """╔══════════════════════════╗
-       🌻 NEW DAY • NEW HOPE 🌻
+       🌻 𝐍𝐄𝐖 𝐃𝐀𝐘 • 𝐍𝐄𝐖 𝐇𝐎𝐏𝐄 🌻
 ╚══════════════════════════╝
 
 ✨ Sapne dekho aur unhe sach karo,
@@ -195,7 +201,7 @@ Aapke naam ho aaj ki har khushi!
        👑 BY TEJAS BOT
 ━━━━━━━━━━━━━━━━━━━━""",
 """╔══════════════════════════╗
-       🌺 GOOD MORNING 🌺
+       🌺 𝐆𝐎𝐎𝐃 𝐌𝐎𝐑𝐍𝐈𝐍𝐆 🌺
 ╚══════════════════════════╝
 
 Na kisi se jalan, na koi shikayat,
@@ -208,7 +214,7 @@ Aapke ghar khushiyon ka vaas ho!
        👑 BY TEJAS BOT
 ━━━━━━━━━━━━━━━━━━━━""",
 """╔══════════════════════════╗
-       🌷 GOOD MORNING 🌷
+       🌷 𝐆𝐎𝐎𝐃 𝐌𝐎𝐑𝐍𝐈𝐍𝐆 🌷
 ╚══════════════════════════╝
 
 Waqt ki kadar karo, har pal anmol hai,
@@ -224,7 +230,7 @@ Aapka din dher saari khushiyan laaye!
 
 NIGHT_MESSAGES = [
 """╔══════════════════════════╗
-       🌙 GOOD NIGHT 🌙
+       🌙 𝐆𝐎𝐎𝐃 𝐍𝐈𝐆𝐇𝐓 🌙
 ╚══════════════════════════╝
 
 ✨ Din bhar ki thakan ab bhool jao,
@@ -237,7 +243,7 @@ Aapki raat sukoon bhari ho!
        👑 BY TEJAS BOT
 ━━━━━━━━━━━━━━━━━━━━""",
 """╔══════════════════════════╗
-       🌌 SWEET DREAMS 🌌
+       🌌 𝐒𝐖𝐄𝐄𝐓 𝐃𝐑𝐄𝐀𝐌𝐒 🌌
 ╚══════════════════════════╝
 
 Chaand ki roshni aapko pyaara sa paigaam de,
@@ -245,12 +251,12 @@ Har khwab aapke chehre par muskaan de.
 ❤️ Saari pareshaniyan door ho jaayein,
 Aapki raat khushiyon se bhar jaaye!
 
-🌙 GOOD NIGHT 🌙
+🌙 𝐆𝐎𝐎𝐃 𝐍𝐈𝐆𝐇𝐓 🌙
 ━━━━━━━━━━━━━━━━━━━━
        👑 BY TEJAS BOT
 ━━━━━━━━━━━━━━━━━━━━""",
 """╔══════════════════════════╗
-       ⭐ GOOD NIGHT ⭐
+       ⭐ 𝐆𝐎𝐎𝐃 𝐍𝐈𝐆𝐇𝐓 ⭐
 ╚══════════════════════════╝
 
 Raat aayi hai sitaaron ko saath lekar,
@@ -307,6 +313,34 @@ def first_message_text(user):
     )
 
 
+
+# =========================================================
+# PREMIUM TEXT STYLE — LARGE TITLES + SMALL-CAP BODY
+# =========================================================
+_SMALL_CAPS = str.maketrans({
+    **{ch: glyph for ch, glyph in zip("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ", "ᴀʙᴄᴅᴇғɢʜɪᴊᴋʟᴍɴᴏᴘǫʀsᴛᴜᴠᴡxʏᴢᴀʙᴄᴅᴇғɢʜɪᴊᴋʟᴍɴᴏᴘǫʀsᴛᴜᴠᴡxʏᴢ")},
+})
+_BOLD_CAPS = str.maketrans({
+    **{chr(65+i): chr(0x1D400+i) for i in range(26)},
+    **{chr(97+i): chr(0x1D400+i) for i in range(26)},
+})
+_LARGE_TITLE_WORDS = ()
+
+def premium_text(text):
+    """Render outgoing bot text in premium small caps; greeting headings stay large."""
+    if not isinstance(text, str):
+        return text
+    output = []
+    for line in text.split("\n"):
+        upper = line.upper()
+        if any(word in upper for word in _LARGE_TITLE_WORDS):
+            output.append(line.translate(_BOLD_CAPS))
+        elif line.lstrip().startswith(("/", "http://", "https://", "tg://")) or "https://" in line or "tg://" in line:
+            output.append(line)
+        else:
+            output.append(line.translate(_SMALL_CAPS))
+    return "\n".join(output)
+
 # =========================================================
 # AUTO-DELETE HELPERS
 # =========================================================
@@ -335,13 +369,13 @@ async def schedule_message_delete(context, message):
 
 
 async def send_group_message(context, chat_id, text, **kwargs):
-    sent = await context.bot.send_message(chat_id=chat_id, text=text, **kwargs)
+    sent = await context.bot.send_message(chat_id=chat_id, text=premium_text(text), **kwargs)
     await schedule_message_delete(context, sent)
     return sent
 
 
 async def reply_auto(context, message, text, **kwargs):
-    sent = await message.reply_text(text, **kwargs)
+    sent = await message.reply_text(premium_text(text), **kwargs)
     await schedule_message_delete(context, sent)
     return sent
 
@@ -358,8 +392,106 @@ async def send_temporary(context, chat_id, text, seconds, reply_markup=None):
 
 
 # =========================================================
-# SCHEDULED GOOD MORNING / GOOD NIGHT
+# AI-GENERATED DAILY GOOD MORNING / GOOD NIGHT
+# Uses the existing GROQ_API_KEY; static shayari is the fallback.
 # =========================================================
+def request_daily_shayari(kind):
+    """Generate one fresh Hinglish shayari for the current India date."""
+    api_key = os.getenv("GROQ_API_KEY")
+    if not api_key:
+        raise RuntimeError("GROQ_API_KEY environment variable is missing")
+
+    is_morning = kind == "morning"
+    occasion = "GOOD MORNING" if is_morning else "GOOD NIGHT"
+    instruction = (
+        "Write a fresh, original, sweet Good Morning shayari in Hinglish (Hindi in Roman letters). "
+        "Theme: new hope, positivity, smile and a beautiful day."
+        if is_morning else
+        "Write a fresh, original, soothing Good Night shayari in Hinglish (Hindi in Roman letters). "
+        "Theme: peace, sweet dreams, rest and hope for tomorrow."
+    )
+    payload = {
+        "model": AI_MODEL,
+        "messages": [
+            {
+                "role": "system",
+                "content": (
+                    "You are a creative Hindi/Hinglish shayari writer for a Telegram community. "
+                    "Write only in Roman Hindi/Hinglish, never Urdu script or Devanagari. "
+                    "Create 4 short poetic lines with natural rhyme, warmth and meaningful wording. "
+                    "Do not repeat common copied couplets. Do not include title, emoji, numbering, "
+                    "explanation, hashtags or any footer. Keep it family-friendly."
+                ),
+            },
+            {
+                "role": "user",
+                "content": (
+                    f"{instruction} Date in India: {datetime.now(IST).date().isoformat()}. "
+                    f"Make today's {occasion} shayari distinct and original."
+                ),
+            },
+        ],
+        "temperature": 1.0,
+        "max_tokens": 180,
+    }
+    request = urllib.request.Request(
+        AI_API_URL,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            "User-Agent": "TEJAS-FILE-SHARING-BOT/1.0",
+        },
+        method="POST",
+    )
+    with urllib.request.urlopen(request, timeout=45) as response:
+        result = json.loads(response.read().decode("utf-8"))
+    shayari = result["choices"][0]["message"]["content"].strip()
+    shayari = re.sub(r"^```.*?\n|```$", "", shayari, flags=re.DOTALL).strip()
+    lines = [line.strip() for line in shayari.splitlines() if line.strip()]
+    if not lines:
+        raise ValueError("Groq returned an empty daily shayari")
+    return "\n".join(lines[:6])[:900]
+
+
+async def get_daily_greeting(kind):
+    today = datetime.now(IST).date().strftime("%Y%m%d")
+    cache_key = f"daily_{kind}_shayari_{today}"
+    cached = get_setting(cache_key, "")
+    if cached:
+        return cached
+
+    try:
+        shayari = await asyncio.to_thread(request_daily_shayari, kind)
+        set_setting(cache_key, shayari)
+        return shayari
+    except Exception:
+        logger.exception("AI daily %s shayari generation failed; using saved shayari", kind)
+        messages = MORNING_MESSAGES if kind == "morning" else NIGHT_MESSAGES
+        day_index = datetime.now(IST).date().toordinal() % len(messages)
+        return messages[day_index].split("╚══════════════════════════╝", 1)[-1].split("━━━━━━━━━━━━━━━━━━━━", 1)[0].strip()
+
+
+def build_daily_greeting(kind, shayari):
+    if kind == "morning":
+        title = "🌞 𝐆𝐎𝐎𝐃 𝐌𝐎𝐑𝐍𝐈𝐍𝐆 🌞"
+        closing = "💎 𝐒𝐇𝐔𝐁𝐇 𝐏𝐑𝐀𝐁𝐇𝐀𝐓 💎"
+    else:
+        title = "🌙 𝐆𝐎𝐎𝐃 𝐍𝐈𝐆𝐇𝐓 🌙"
+        closing = "💖 𝐒𝐖𝐄𝐄𝐓 𝐃𝐑𝐄𝐀𝐌𝐒 💖"
+    return (
+        "╔══════════════════════════╗\n"
+        f"       {title}\n"
+        "╚══════════════════════════╝\n\n"
+        f"{shayari}\n\n"
+        f"{closing}\n"
+        "━━━━━━━━━━━━━━━━━━━━\n"
+        "       👑 𝐁𝐘 𝐓𝐄𝐉𝐀𝐒 𝐁𝐎𝐓\n"
+        "━━━━━━━━━━━━━━━━━━━━"
+    )
+
+
 async def morning_message(context: ContextTypes.DEFAULT_TYPE):
     if get_setting("morning_enabled", "1") != "1":
         return
@@ -367,10 +499,11 @@ async def morning_message(context: ContextTypes.DEFAULT_TYPE):
     if not chats:
         logger.info("No chats registered for daily greetings.")
         return
-    day_index = datetime.now(IST).date().toordinal() % len(MORNING_MESSAGES)
+    shayari = await get_daily_greeting("morning")
+    text = build_daily_greeting("morning", shayari)
     for (chat_id,) in chats:
         try:
-            await send_group_message(context, chat_id=chat_id, text=MORNING_MESSAGES[day_index])
+            await send_group_message(context, chat_id=chat_id, text=text)
         except Exception:
             logger.exception("Morning message failed for chat %s", chat_id)
 
@@ -382,10 +515,11 @@ async def night_message(context: ContextTypes.DEFAULT_TYPE):
     if not chats:
         logger.info("No chats registered for daily greetings.")
         return
-    day_index = datetime.now(IST).date().toordinal() % len(NIGHT_MESSAGES)
+    shayari = await get_daily_greeting("night")
+    text = build_daily_greeting("night", shayari)
     for (chat_id,) in chats:
         try:
-            await send_group_message(context, chat_id=chat_id, text=NIGHT_MESSAGES[day_index])
+            await send_group_message(context, chat_id=chat_id, text=text)
         except Exception:
             logger.exception("Good Night message failed for chat %s", chat_id)
 
@@ -833,9 +967,7 @@ def request_ai_answer(user_text, user_name):
                 "role": "system",
                 "content": (
                     "You are TEJAS AI ASSISTANT, a friendly, funny, emotionally aware Telegram assistant. "
-                    "ALWAYS reply in Hinglish (Hindi written using Roman/English letters only). "
-                    "Never use Devanagari script, even if the user writes in Hindi. Never switch to English-only replies or automatically detect and follow the user's language. "
-                    "Use simple, natural Roman Hindi mixed with common English words in every reply. "
+                    "Reply in natural Hinglish (Hindi written in Roman letters) unless the user clearly prefers English. "
                     "Be conversational, helpful, respectful, and concise. Use light comedy and smart jokes when appropriate. "
                     "Never force jokes into serious or sensitive conversations. "
                     f"Current personality mode: {get_setting('ai_personality_mode', 'friendly')}. "
@@ -1072,6 +1204,140 @@ async def website_link_handler(update: Update, context: ContextTypes.DEFAULT_TYP
         "Koi bhi is Telegram link ko open karega to pehle TEJAS BOT khulega, "
         "phir original website link milega.\n\n💎 BY TEJAS BOT"
     )
+# GROUP INACTIVITY AI CHECK-IN
+# =========================================================
+def get_activity_settings(chat_id):
+    db.execute(
+        "INSERT OR IGNORE INTO group_activity_settings(chat_id) VALUES (?)", (chat_id,)
+    )
+    db.commit()
+    return db.execute(
+        "SELECT enabled, inactivity_minutes, last_activity FROM group_activity_settings WHERE chat_id=?",
+        (chat_id,),
+    ).fetchone()
+
+
+def set_activity_settings(chat_id, enabled=None, minutes=None):
+    get_activity_settings(chat_id)
+    if enabled is not None:
+        db.execute("UPDATE group_activity_settings SET enabled=? WHERE chat_id=?", (int(enabled), chat_id))
+    if minutes is not None:
+        db.execute("UPDATE group_activity_settings SET inactivity_minutes=? WHERE chat_id=?", (int(minutes), chat_id))
+    db.commit()
+
+
+def reset_group_activity_timer(context, chat_id):
+    enabled, minutes, _ = get_activity_settings(chat_id)
+    job_name = f"group_inactivity_{chat_id}"
+    for old_job in context.job_queue.get_jobs_by_name(job_name):
+        old_job.schedule_removal()
+    if not enabled:
+        return
+    context.job_queue.run_once(
+        inactivity_checkin,
+        when=max(60, int(minutes) * 60),
+        data={"chat_id": chat_id},
+        name=job_name,
+    )
+
+
+async def inactivity_checkin(context: ContextTypes.DEFAULT_TYPE):
+    chat_id = context.job.data["chat_id"]
+    enabled, minutes, _ = get_activity_settings(chat_id)
+    if not enabled:
+        return
+
+    fallback_messages = [
+        "👀 Arey bhai log! Kahan gayab ho gaye sab? Group mein itni shanti kyun hai? Chalo koi mazedaar baat karo! 😂❤️",
+        "😴 Dosto, sab busy ho gaye kya? Itni khamoshi! Chalo thodi masti aur baatein ho jaayein. 😄",
+        "🤔 Kya haal hai sabka? Kaafi der se koi awaaz nahi aa rahi. Sab badhiya? Ek hello toh banta hai! ❤️",
+    ]
+    try:
+        answer = await asyncio.to_thread(
+            request_ai_answer,
+            "Group mein kaafi der se koi message nahi aaya. Members ko friendly, funny aur caring Hinglish mein 1-2 lines ka natural check-in bhejo. Pucho sab kahan hain aur baat shuru karne ko kaho. Har baar wording alag rakho. Sirf message do.",
+            "Group Members",
+        )
+        text = "👀 𝗧𝗘𝗝𝗔𝗦 𝗔𝗜 — 𝗚𝗥𝗢𝗨𝗣 𝗖𝗛𝗘𝗖𝗞-𝗜𝗡\n\n" + (answer or "").strip()[:700]
+        if not answer:
+            raise ValueError("Empty AI check-in")
+    except Exception:
+        logger.exception("AI group inactivity check-in failed for %s", chat_id)
+        import random
+        text = random.choice(fallback_messages)
+
+    try:
+        await send_group_message(context, chat_id, text)
+    except Exception:
+        logger.exception("Could not send inactivity check-in to %s", chat_id)
+        return
+
+    # If the group stays silent, check again only after the configured interval.
+    reset_group_activity_timer(context, chat_id)
+
+
+async def activity_command(update, context):
+    if not await admin_required(update, context):
+        return
+    chat = update.effective_chat
+    if not chat or chat.type not in ("group", "supergroup"):
+        await reply_auto(context, update.effective_message, "Is command ko group mein use karein.")
+        return
+    if not context.args or context.args[0].lower() not in ("on", "off"):
+        await reply_auto(context, update.effective_message,
+            "Usage: /activity on ya /activity off\nTimer set karne ke liye: /activitytime 30\nStatus: /activitystatus")
+        return
+    enabled = context.args[0].lower() == "on"
+    set_activity_settings(chat.id, enabled=enabled)
+    if enabled:
+        reset_group_activity_timer(context, chat.id)
+        status = "ON ✅"
+    else:
+        for job in context.job_queue.get_jobs_by_name(f"group_inactivity_{chat.id}"):
+            job.schedule_removal()
+        status = "OFF 🛑"
+    _, minutes, _ = get_activity_settings(chat.id)
+    await reply_auto(context, update.effective_message,
+        f"🤖 AI Group Activity {status}\n⏰ Silence limit: {minutes} minutes\n\nAb group itni der inactive rahega toh TEJAS AI check-in karegi.")
+
+
+async def activitytime_command(update, context):
+    if not await admin_required(update, context):
+        return
+    chat = update.effective_chat
+    if not chat or chat.type not in ("group", "supergroup"):
+        await reply_auto(context, update.effective_message, "Is command ko group mein use karein.")
+        return
+    try:
+        minutes = int(context.args[0]) if context.args else 0
+    except ValueError:
+        minutes = 0
+    if not 1 <= minutes <= 1440:
+        await reply_auto(context, update.effective_message,
+            "Usage: /activitytime 30\n1 se 1440 minutes tak set kar sakte hain.")
+        return
+    set_activity_settings(chat.id, minutes=minutes)
+    enabled, _, _ = get_activity_settings(chat.id)
+    if enabled:
+        reset_group_activity_timer(context, chat.id)
+    await reply_auto(context, update.effective_message,
+        f"✅ AI inactivity timer {minutes} minutes set ho gaya.\n" +
+        ("System ab ON hai." if enabled else "Ab /activity on karke system chalu karein."))
+
+
+async def activitystatus_command(update, context):
+    if not await admin_required(update, context):
+        return
+    chat = update.effective_chat
+    if not chat or chat.type not in ("group", "supergroup"):
+        await reply_auto(context, update.effective_message, "Is command ko group mein use karein.")
+        return
+    enabled, minutes, _ = get_activity_settings(chat.id)
+    await reply_auto(context, update.effective_message,
+        f"🤖 AI Group Activity: {'ON ✅' if enabled else 'OFF 🛑'}\n⏰ Silence limit: {minutes} minutes\n\nCommands: /activity on | /activity off | /activitytime 30")
+
+
+# =========================================================
 # GROUP MEMBER JOIN + FIRST MESSAGE + AUTO DELETE
 # =========================================================
 async def group_activity(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -1082,6 +1348,12 @@ async def group_activity(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     ensure_chat_settings(chat.id)
     auto, delete_seconds, welcome_seconds, first_seconds = get_chat_settings(chat.id)
+
+    # Every human message resets the inactivity countdown for this group.
+    if msg.from_user and not msg.from_user.is_bot:
+        enabled, _, _ = get_activity_settings(chat.id)
+        if enabled:
+            reset_group_activity_timer(context, chat.id)
 
     # Every incoming group message is eligible: text, commands, media and service messages.
     if auto and delete_seconds > 0:
@@ -1173,34 +1445,38 @@ async def admin_panel(update, context):
 async def buttons(update, context):
     query = update.callback_query
     if query.from_user.id != ADMIN_ID:
-        await query.answer("⛔ Access Denied!", show_alert=True)
+        await query.answer(premium_text("⛔ ACCESS DENIED!"), show_alert=True)
         return
     await query.answer()
     data = query.data
 
     if data == "home":
-        await query.edit_message_text(dashboard_text(), reply_markup=dashboard_keyboard())
+        await query.edit_message_text(premium_text(dashboard_text()), reply_markup=dashboard_keyboard())
 
     elif data == "greetings":
         await query.edit_message_text(
-            "🌞🌙 DAILY GREETING SETTINGS\n\n"
+            premium_text("🌞🌙 DAILY GREETING SETTINGS\n\n"
             f"🌞 Morning: {get_setting('morning_time', '07:00')} IST ({'ON' if get_setting('morning_enabled','1') == '1' else 'OFF'})\n"
             f"🌙 Night: {get_setting('night_time', '23:00')} IST ({'ON' if get_setting('night_enabled','1') == '1' else 'OFF'})\n\n"
             "/addmorning — current group add\n/addchannel @username — channel add\n"
             "/morninglist — list\n/removemorning CHAT_ID — remove\n"
             "/setmorning HH:MM — time change\n/setnight HH:MM — time change\n"
-            "/morningon /morningoff\n/nighton /nightoff",
+            "/morningon /morningoff\n/nighton /nightoff"),
             reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Back", callback_data="home")]])
         )
 
     elif data == "settings_help":
         await query.edit_message_text(
-            "⚙️ GROUP AUTO DELETE & WELCOME\n\n"
+            premium_text("⚙️ GROUP AUTO DELETE & WELCOME\n\n"
             "/autodelete MINUTES|off|status\n/setdelete SECONDS\n"
             "/setwelcome SECONDS\n/setfirst SECONDS\n/settings\n\n"
+            "🤖 AI GROUP INACTIVITY CHECK-IN (Owner only)\n"
+            "/activity on|off — system chalu/band\n"
+            "/activitytime MINUTES — silence timer set karein\n"
+            "/activitystatus — current status dekhein\n\n"
             "🤖 AI CONTROLS (Owner only)\n"
             "/aichat on|off\n/ainormal on|off\n/aimention on|off\n/aistatus\n/aimode friendly|funny|romantic|attitude|gaming\n\n"
-            "Note: Bot ko group admin banayein aur Delete Messages permission dein.",
+            "Note: Bot ko group admin banayein aur Delete Messages permission dein."),
             reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Back", callback_data="home")]])
         )
 
@@ -1209,7 +1485,7 @@ async def buttons(update, context):
         u = db.execute("SELECT COUNT(*) FROM users").fetchone()[0]
         c = db.execute("SELECT COUNT(*) FROM morning_chats").fetchone()[0]
         await query.edit_message_text(
-            f"📊 BOT STATISTICS\n\n📁 Files: {f}\n👥 Users: {u}\n🌞🌙 Greeting Chats: {c}",
+            premium_text(f"📊 BOT STATISTICS\n\n📁 Files: {f}\n👥 Users: {u}\n🌞🌙 Greeting Chats: {c}"),
             reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Back", callback_data="home")]])
         )
 
@@ -1221,7 +1497,7 @@ async def buttons(update, context):
             keys.append([InlineKeyboardButton(f"🗑️ {label}", callback_data=f"delete_{code}")])
         keys.append([InlineKeyboardButton("⬅️ Back", callback_data="home")])
         await query.edit_message_text(
-            f"📂 FILE MANAGEMENT\nShowing {len(rows)} latest files.\nSelect to delete:",
+            premium_text(f"📂 FILE MANAGEMENT\nShowing {len(rows)} latest files.\nSelect to delete:"),
             reply_markup=InlineKeyboardMarkup(keys)
         )
 
@@ -1230,7 +1506,7 @@ async def buttons(update, context):
         db.execute("DELETE FROM files WHERE code=?", (code,))
         db.commit()
         await query.edit_message_text(
-            "✅ File deleted.",
+            premium_text("✅ File deleted."),
             reply_markup=InlineKeyboardMarkup([
                 [InlineKeyboardButton("⬅️ Back to Files", callback_data="files")],
                 [InlineKeyboardButton("🏠 Dashboard", callback_data="home")]
@@ -1293,6 +1569,8 @@ def main():
         ("aichat", aichat_command), ("ainormal", ainormal_command),
         ("aimention", aimention_command), ("aistatus", ai_status_command),
         ("aimode", aimode_command),
+        ("activity", activity_command), ("activitytime", activitytime_command),
+        ("activitystatus", activitystatus_command),
     ]
     for command, callback in commands:
         app.add_handler(CommandHandler(command, callback))
