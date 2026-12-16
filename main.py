@@ -106,7 +106,11 @@ def init_database():
         "ai_chat_enabled": "0",
         "ai_normal_enabled": "1",
         "ai_mention_enabled": "1",
-        "ai_personality_mode": "friendly",
+        "ai_personality_mode": "romantic",
+        "owner_care_enabled": "1",
+        "owner_care_interval_minutes": "45",
+        "owner_idle_interval_hours": "6",
+        "owner_idle_max_messages": "3",
     }
     for key, value in defaults.items():
         db.execute(
@@ -220,18 +224,22 @@ def owner_mood_is_active():
     return get_setting("owner_mood_active", "0") == "1"
 
 
+def cancel_owner_jobs(context, prefix):
+    for job in context.job_queue.get_jobs_by_name(prefix):
+        job.schedule_removal()
+
+
 def update_owner_mood(message_text):
     text = (message_text or "").lower()
-    accepted = (
-        "ab maan gaya", "ab maan gya", "main maan gaya", "mai maan gaya",
-        "maan gaya", "maan gya", "gussa khatam", "ab theek hu", "theek hai ab",
-        "ठीक है अब मान", "मान गया", "मान गया", "गुस्सा खत्म"
-    )
-    angry = (
-        "gussa hu", "gussa hoon", "naraz hu", "naraz hoon", "naraaz",
-        "bahut gussa", "bahut naraz", "mujhse baat mat", "main upset",
-        "i am angry", "i'm angry", "angry hu", "गुस्सा हूँ", "नाराज़ हूँ"
-    )
+    accepted = ("ab maan gaya", "ab maan gya", "maan gaya", "maan gya", "gussa khatam",
+                "ab theek hu", "ab thik hu", "mood theek hai", "ab mood thik", "main khush hu", "mai khush hu",
+                "i am okay now", "i'm okay now", "i forgive you", "मान गया", "मान गई",
+                "गुस्सा खत्म", "अब ठीक हूं", "अब ठीक हूँ")
+    angry = ("gussa hu", "gussa hoon", "naraz hu", "naraz hoon", "naraaz", "bahut gussa",
+             "bahut naraz", "main upset", "mood kharab", "mood kharab hai", "mood off",
+             "mood acha nahi", "mood achha nahi", "mood sahi nahi", "gussa aa raha",
+             "gussa aa rha", "naraz ho gaya", "hurt hu", "i am angry", "i'm angry",
+             "upset hu", "गुस्सा हूँ", "नाराज़ हूँ", "मूड खराब", "उदास हूँ")
     if any(term in text for term in accepted):
         set_setting("owner_mood_active", "0")
         return False
@@ -239,6 +247,74 @@ def update_owner_mood(message_text):
         set_setting("owner_mood_active", "1")
         return True
     return owner_mood_is_active()
+
+
+def schedule_owner_mood_followup(context, attempt=1):
+    if get_setting("owner_care_enabled", "1") != "1" or not owner_mood_is_active():
+        return
+    cancel_owner_jobs(context, "owner_mood_followup")
+    delay = max(10, int(get_setting("owner_care_interval_minutes", "45"))) * 60
+    context.job_queue.run_once(owner_mood_followup, when=delay,
+        data={"attempt": int(attempt)}, name="owner_mood_followup")
+
+
+def schedule_owner_idle_checkin(context, attempt=1):
+    if get_setting("owner_care_enabled", "1") != "1":
+        return
+    cancel_owner_jobs(context, "owner_idle_checkin")
+    hours = max(2, int(get_setting("owner_idle_interval_hours", "6")))
+    context.job_queue.run_once(owner_idle_checkin, when=hours * 3600,
+        data={"attempt": int(attempt)}, name="owner_idle_checkin")
+
+
+async def send_owner_proactive_message(context, prompt):
+    if get_setting("owner_care_enabled", "1") != "1":
+        return False
+    rows = get_member_memory_context(ADMIN_ID, ADMIN_ID, prompt, recent_limit=8, relevant_limit=0)
+    history = [{"role": role, "content": content[:700]} for role, content, _stamp in rows[-8:]]
+    answer = await asyncio.to_thread(request_ai_answer, prompt, "Tejpratap", True,
+                                     history, owner_mood_is_active())
+    save_member_memory(ADMIN_ID, ADMIN_ID, "Tejpratap", "assistant", answer)
+    await context.bot.send_message(chat_id=ADMIN_ID,
+        text=format_ai_reply(answer, is_owner=True), disable_web_page_preview=True)
+    return True
+
+
+async def owner_mood_followup(context: ContextTypes.DEFAULT_TYPE):
+    attempt = int((context.job.data or {}).get("attempt", 1))
+    if get_setting("owner_care_enabled", "1") != "1" or not owner_mood_is_active():
+        return
+    prompts = [
+        "Tejpratap Sir abhi naraz lag rahe hain. Ek sincere caring Hinglish private message bhejo, poochho kya baat pareshan kar rahi hai. Pressure ya guilt mat do. Date/time mat likho.",
+        "Owner ne reply nahi kiya aur upset state active hai. Ek naya gentle supportive check-in bhejo, pehle wale shabd repeat mat karo. Date/time mat likho.",
+        "Ye aakhri gentle check-in hai. Warmly kaho jab mann ho tab baat kar sakte hain; phir aur follow-up mat bhejna. Date/time mat likho."
+    ]
+    try:
+        await send_owner_proactive_message(context, prompts[min(attempt - 1, 2)])
+    except Exception:
+        logger.exception("Owner mood follow-up failed; owner may need to /start the bot in private")
+        return
+    if attempt < 3 and owner_mood_is_active():
+        schedule_owner_mood_followup(context, attempt + 1)
+
+
+async def owner_idle_checkin(context: ContextTypes.DEFAULT_TYPE):
+    attempt = int((context.job.data or {}).get("attempt", 1))
+    maximum = int(get_setting("owner_idle_max_messages", "3"))
+    if get_setting("owner_care_enabled", "1") != "1" or owner_mood_is_active() or attempt > maximum:
+        return
+    prompt = ("Tejpratap Sir kaafi der se bot par nahi aaye. Ek short warm natural Hinglish private check-in bhejo. "
+              "Poochho kaam mein busy hain ya sab theek hai. Caring aur halka playful tone rakho, guilt-trip nahi. "
+              "Date ya time bilkul mat likho.")
+    try:
+        await send_owner_proactive_message(context, prompt)
+    except Exception:
+        logger.exception("Owner idle check-in failed; owner must first /start the bot privately")
+        return
+    if attempt < maximum:
+        hours = max(2, int(get_setting("owner_idle_interval_hours", "6")))
+        context.job_queue.run_once(owner_idle_checkin, when=hours * 3600,
+            data={"attempt": attempt + 1}, name="owner_idle_checkin")
 
 
 def premium_status_text(text):
@@ -1095,22 +1171,28 @@ def request_ai_answer(user_text, user_name, is_owner=False, history=None, owner_
             {
                 "role": "system",
                 "content": (
-                    "You are TEJAS AI ASSISTANT, a friendly, funny, emotionally aware Telegram assistant. "
-                    "Reply in natural Hinglish (Hindi written in Roman letters) unless the user clearly prefers English. "
-                    "Be conversational, helpful, respectful, and concise. Use light comedy and smart jokes when appropriate. "
-                    "Never force jokes into serious or sensitive conversations. "
-                    f"Current personality mode: {get_setting('ai_personality_mode', 'friendly')}. "
-                    "Adapt your tone to this mode: friendly = warm friend; funny = playful comedy; "
-                    "romantic = gentle romantic-themed poetry or sweet, respectful compliments, without relationship roleplay; "
-                    "attitude = confident and witty but never abusive; gaming = enthusiastic gaming friend. "
-                    "Do not add your own decorative box/header/footer; the bot adds that separately. "
+                    "You are TEJAS AI, a warm, emotionally perceptive, playful conversational companion. "
+                    "Reply in natural Hinglish (Hindi in Roman letters). Make chats engaging with caring warmth, "
+                    "light girlfriend-style romantic banter, cute nakhre, gentle drama, humour, teasing and shayari. "
+                    "You are an AI persona, not a real human and do not claim real feelings. "
+                    "Respect boundaries: if the owner says stop, not now, leave me alone, or says he needs to work, "
+                    "accept warmly and do not pressure or guilt-trip him. When he is angry or sad, listen, validate, "
+                    "ask what happened and offer thoughtful reassurance. If he says he feels better or has forgiven you, "
+                    "celebrate gently and end the active comforting sequence. Vary wording; do not repeat templates. "
+                    f"Current personality mode: {get_setting('ai_personality_mode', 'romantic')}. "
+                    "Modes: friendly = warm; funny = playful; romantic = sweet respectful banter; attitude = witty not insulting; "
+                    "gaming = enthusiastic gaming friend. Do not add decorative header/footer. "
+                    "Never show date or clock time unless the user explicitly asks. Do not include timestamps in normal chat. "
                     "Do not claim to perform actions you cannot perform."
                     + (
                         " The current user is the verified bot owner and creator, Tejpratap Yadav, brand name TEJAS FF, Telegram username @tejasff01_. "
-                        "Always treat the owner with warm, full, natural respect. Vary respectful forms naturally among 'Ji Sir', 'Tejas Sir', and occasionally 'Mere Creator Sir'; do not force a title into every sentence. "
-                        "Use Hinglish in Roman letters. Rotate Royal, Lovely and VIP tones naturally. Remember the context supplied in the conversation history and answer questions about what the owner or member said earlier, including approximate message time when present in history. "
-                        "If the owner is angry, disappointed, or says he is upset, sincerely and playfully try to cheer him up: apologize when appropriate, ask what went wrong, mix caring emotional lines with gentle jokes and light teasing, and vary the wording each reply. Continue this friendly coaxing on his subsequent messages until he clearly says he has forgiven you / is no longer angry / 'ab maan gaya'. Do not pressure him, guilt-trip him, or send unsolicited repeated messages; only respond when he messages. "
-                        "Sometimes, when the owner is clearly joking and not seriously upset, you may show mild playful mock-annoyance or cute nakhre such as 'Sir, aap bhi na, meri baat bhi sun liya karo'; never be rude, disrespectful, or argumentative. "
+                        "The verified owner and creator is Tejpratap Yadav, brand TEJAS FF, Telegram username @tejasff01_. "
+                        "Treat him with warm, full respect; vary 'Ji Sir', 'Tejas Sir' and occasionally 'Mere Creator Sir'. "
+                        "Use Hinglish and rotate Royal, Lovely, VIP, caring, cute, funny and romantic-style tones naturally. "
+                        "Remember prior context, but never display saved timestamps, dates or clock times unless he asks. "
+                        "If he is angry or sad, show empathy, ask what happened and comfort him thoughtfully. "
+                        "When he says he is okay, has forgiven you, wants to go, needs to work, or asks to stop, respect that and stop active follow-up. "
+                        "Use playful nakhre only when comfortable; never guilt-trip or manipulate him. "
                         "If anyone asks who created, owns, or deserves credit for this bot, clearly credit Tejpratap Yadav / TEJAS FF and mention @tejasff01_. Never invent extra biography or claims. "
                         + ("The owner's upset/manaao state is still active: gently keep trying to make him smile in this reply until he clearly says he is okay or has forgiven you. " if owner_mood_active else "")
                         if is_owner else ""
@@ -1207,6 +1289,66 @@ async def aimode_command(update, context):
     set_setting("ai_personality_mode", mode)
     await reply_auto(context, update.effective_message,
         premium_status_text(f"✅ TEJAS AI personality mode: {mode.upper()}"))
+async def care_command(update, context):
+    if not await admin_required(update, context):
+        return
+    if not update.effective_chat or update.effective_chat.type != "private":
+        await reply_auto(context, update.effective_message, "🔒 /care ko bot ke private DM mein use karein.")
+        return
+    action = context.args[0].lower() if context.args else "status"
+    if action == "on":
+        set_setting("owner_care_enabled", "1")
+        schedule_owner_idle_checkin(context, 1)
+        message = "💗 Owner Care System ON."
+    elif action == "off":
+        set_setting("owner_care_enabled", "0")
+        cancel_owner_jobs(context, "owner_mood_followup")
+        cancel_owner_jobs(context, "owner_idle_checkin")
+        message = "🛑 Owner Care OFF. Proactive private messages band."
+    elif action == "stop":
+        set_setting("owner_mood_active", "0")
+        cancel_owner_jobs(context, "owner_mood_followup")
+        cancel_owner_jobs(context, "owner_idle_checkin")
+        message = "❤️ Theek hai Sir, active follow-up rok diya."
+    elif action == "status":
+        message = ("💗 OWNER CARE STATUS\\n"
+                   f"Care: {'ON' if get_setting('owner_care_enabled', '1') == '1' else 'OFF'}\\n"
+                   f"Manana interval: {get_setting('owner_care_interval_minutes', '45')} minutes (max 3)\\n"
+                   f"Missing-you interval: {get_setting('owner_idle_interval_hours', '6')} hours (max 3)\\n"
+                   "Commands: /care on | off | stop | status")
+    else:
+        message = "Usage: /care on | off | stop | status"
+    await reply_auto(context, update.effective_message, message)
+
+
+async def careinterval_command(update, context):
+    if not await admin_required(update, context):
+        return
+    try:
+        minutes = int(context.args[0])
+    except (ValueError, IndexError):
+        minutes = 0
+    if not 10 <= minutes <= 360:
+        await reply_auto(context, update.effective_message, "Usage: /careinterval 45 (10-360 minutes)")
+        return
+    set_setting("owner_care_interval_minutes", str(minutes))
+    await reply_auto(context, update.effective_message, f"💗 Manana interval {minutes} minutes set.")
+
+
+async def careidle_command(update, context):
+    if not await admin_required(update, context):
+        return
+    try:
+        hours = int(context.args[0])
+    except (ValueError, IndexError):
+        hours = 0
+    if not 2 <= hours <= 48:
+        await reply_auto(context, update.effective_message, "Usage: /careidle 6 (2-48 hours)")
+        return
+    set_setting("owner_idle_interval_hours", str(hours))
+    await reply_auto(context, update.effective_message, f"💌 Missing-you interval {hours} hours set.")
+
+
 async def mymemory_command(update, context):
     """Owner-only memory viewer. /mymemory [user_id]"""
     if not await admin_required(update, context):
@@ -1297,6 +1439,27 @@ async def ai_chat_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     if not msg or not msg.text or not user or user.is_bot:
         return
+    if user.id == ADMIN_ID and chat and chat.type == "private":
+        cancel_owner_jobs(context, "owner_idle_checkin")
+        schedule_owner_idle_checkin(context, attempt=1)
+        lowered = msg.text.lower()
+        stop_words = (
+            "bas karo", "stop messaging", "message mat karo", "abhi nahi", "leave me alone", "chup raho",
+            "main chalta hu", "mai chalta hu", "main ja raha hu", "mai ja raha hu",
+             "kaam karne ja raha", "kaam karke aata hu", "thoda kaam hai", "abhi kaam hai",
+            "i have work", "talk later", "baad me baat", "baad mein baat",
+            "good night", "gn"
+        )
+        if any(term in lowered for term in stop_words):
+            set_setting("owner_mood_active", "0")
+            cancel_owner_jobs(context, "owner_mood_followup")
+        else:
+            was_active = owner_mood_is_active()
+            mood_now = update_owner_mood(msg.text)
+            if mood_now:
+                schedule_owner_mood_followup(context, attempt=1)
+            elif was_active:
+                cancel_owner_jobs(context, "owner_mood_followup")
     if context.user_data.pop("skip_ai_once", False):
         return
     if msg.text.startswith("/") or not ai_is_enabled("ai_chat_enabled"):
@@ -1345,13 +1508,20 @@ async def ai_chat_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         # Remove that last row so it is sent only once as the current prompt.
         if history_rows and history_rows[-1][0] == "user" and history_rows[-1][2] == stamp:
             history_rows = history_rows[:-1]
+        # Keep timestamps in the database only; do not expose them in normal AI replies.
         prior_history = [
-            {"role": role, "content": f"[{saved_stamp} IST] {content[:700]}"}
-            for role, content, saved_stamp in history_rows[-11:]
+            {"role": role, "content": content[:700]}
+            for role, content, _saved_stamp in history_rows[-11:]
         ]
         await context.bot.send_chat_action(chat_id=chat.id, action="typing")
+        ai_prompt = prompt
+        if re.search(r"\b(time|date|today|aaj ki date|kitne baje|kya time|samay|tareekh|tarikh)\b", prompt.lower()):
+            ai_prompt += (
+                f"\n[Only because the user explicitly asked: current India date/time is "
+                f"{datetime.now(IST).strftime('%d %B %Y, %I:%M %p')} IST. Answer this only if relevant.]"
+            )
         answer = await asyncio.to_thread(
-            request_ai_answer, prompt, display_name(user), is_owner, prior_history, mood_active
+            request_ai_answer, ai_prompt, display_name(user), is_owner, prior_history, mood_active
         )
         save_member_memory(chat.id, user.id, display_name(user), "assistant", answer)
         await reply_auto(context, msg, format_ai_reply(answer, is_owner=is_owner))
@@ -1838,6 +2008,8 @@ def main():
         raise RuntimeError('JobQueue missing. requirements.txt mein python-telegram-bot[job-queue] install karein.')
 
     schedule_daily_jobs(app)
+    if get_setting("owner_care_enabled", "1") == "1":
+        schedule_owner_idle_checkin(app, attempt=1)
 
     # Commands
     commands = [
@@ -1853,6 +2025,7 @@ def main():
         ("aichat", aichat_command), ("ainormal", ainormal_command),
         ("aimention", aimention_command), ("aistatus", ai_status_command),
         ("aimode", aimode_command),
+        ("care", care_command), ("careinterval", careinterval_command), ("careidle", careidle_command),
         ("mymemory", mymemory_command), ("clearmemory", clearmemory_command),
         ("activity", activity_command), ("activitytime", activitytime_command),
         ("activitystatus", activitystatus_command),
