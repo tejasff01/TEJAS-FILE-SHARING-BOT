@@ -86,6 +86,18 @@ def init_database():
         inactivity_minutes INTEGER DEFAULT 30,
         last_activity TEXT
     )""")
+    # Per-chat, per-member conversation memory. Existing tables/data are untouched.
+    db.execute("""CREATE TABLE IF NOT EXISTS member_memory (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        chat_id INTEGER NOT NULL,
+        user_id INTEGER NOT NULL,
+        user_name TEXT,
+        role TEXT NOT NULL,
+        content TEXT NOT NULL,
+        created_at TEXT NOT NULL
+    )""")
+    db.execute("""CREATE INDEX IF NOT EXISTS idx_member_memory_lookup
+        ON member_memory(chat_id, user_id, id)""")
     defaults = {
         "morning_time": "07:00",
         "night_time": "23:00",
@@ -144,6 +156,94 @@ def update_chat_setting(chat_id, column, value):
     ensure_chat_settings(chat_id)
     db.execute(f"UPDATE chat_settings SET {column}=? WHERE chat_id=?", (value, chat_id))
     db.commit()
+
+
+def save_member_memory(chat_id, user_id, user_name, role, content, created_at=None):
+    """Persist a member's message or the AI reply in that member's chat-specific history."""
+    content = (content or "").strip()
+    if not content:
+        return
+    # Avoid storing very large captions/messages; Telegram text is normally far below this.
+    content = content[:4000]
+    stamp = created_at or datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S")
+    db.execute(
+        "INSERT INTO member_memory(chat_id, user_id, user_name, role, content, created_at) "
+        "VALUES (?, ?, ?, ?, ?, ?)",
+        (int(chat_id), int(user_id), str(user_name or "Member")[:100], role, content, stamp),
+    )
+    db.commit()
+
+
+def get_member_memory(chat_id, user_id, limit=12):
+    return db.execute(
+        "SELECT role, content, created_at FROM member_memory "
+        "WHERE chat_id=? AND user_id=? ORDER BY id DESC LIMIT ?",
+        (int(chat_id), int(user_id), int(limit)),
+    ).fetchall()[::-1]
+
+
+def get_member_memory_context(chat_id, user_id, query_text, recent_limit=10, relevant_limit=6):
+    """Return recent turns plus older keyword-matching turns for better recall."""
+    rows = db.execute(
+        "SELECT id, role, content, created_at FROM member_memory "
+        "WHERE chat_id=? AND user_id=? ORDER BY id DESC LIMIT ?",
+        (int(chat_id), int(user_id), int(recent_limit)),
+    ).fetchall()
+    collected = {row[0]: row for row in rows}
+    stop_words = {
+        "maine", "mera", "meri", "mere", "kya", "kaise", "kab", "kahan",
+        "batao", "bata", "yaad", "pehle", "pichhle", "message", "bola",
+        "that", "what", "when", "where", "this", "that", "have", "said",
+        "tell", "remember", "time", "please", "about", "with", "from",
+    }
+    keywords = [
+        word for word in re.findall(r"[a-zA-Z0-9]{4,}", (query_text or "").lower())
+        if word not in stop_words
+    ][:5]
+    for word in keywords:
+        matches = db.execute(
+            "SELECT id, role, content, created_at FROM member_memory "
+            "WHERE chat_id=? AND user_id=? AND lower(content) LIKE ? "
+            "ORDER BY id DESC LIMIT 2",
+            (int(chat_id), int(user_id), f"%{word}%"),
+        ).fetchall()
+        for row in matches:
+            collected[row[0]] = row
+    ordered = sorted(collected.values(), key=lambda row: row[0])
+    # Bound context size while preserving recent and relevant rows.
+    if len(ordered) > recent_limit + relevant_limit:
+        ordered = ordered[-(recent_limit + relevant_limit):]
+    return [(role, content, stamp) for _row_id, role, content, stamp in ordered]
+
+
+def owner_mood_is_active():
+    return get_setting("owner_mood_active", "0") == "1"
+
+
+def update_owner_mood(message_text):
+    text = (message_text or "").lower()
+    accepted = (
+        "ab maan gaya", "ab maan gya", "main maan gaya", "mai maan gaya",
+        "maan gaya", "maan gya", "gussa khatam", "ab theek hu", "theek hai ab",
+        "ठीक है अब मान", "मान गया", "मान गया", "गुस्सा खत्म"
+    )
+    angry = (
+        "gussa hu", "gussa hoon", "naraz hu", "naraz hoon", "naraaz",
+        "bahut gussa", "bahut naraz", "mujhse baat mat", "main upset",
+        "i am angry", "i'm angry", "angry hu", "गुस्सा हूँ", "नाराज़ हूँ"
+    )
+    if any(term in text for term in accepted):
+        set_setting("owner_mood_active", "0")
+        return False
+    if any(term in text for term in angry):
+        set_setting("owner_mood_active", "1")
+        return True
+    return owner_mood_is_active()
+
+
+def premium_status_text(text):
+    """Make command status/activation confirmations prominent, uppercase and bold."""
+    return premium_bold_latin(str(text).upper())
 
 
 def is_admin(update: Update) -> bool:
@@ -639,7 +739,7 @@ async def setmorning(update, context):
         return
     set_setting("morning_time", context.args[0])
     schedule_daily_jobs(context.application)
-    await reply_auto(context, update.effective_message, f"✅ Good Morning time set: {context.args[0]} IST")
+    await reply_auto(context, update.effective_message, premium_status_text(f"✅ Good Morning time set: {context.args[0]} IST"))
 
 
 async def setnight(update, context):
@@ -649,7 +749,7 @@ async def setnight(update, context):
         return
     set_setting("night_time", context.args[0])
     schedule_daily_jobs(context.application)
-    await reply_auto(context, update.effective_message, f"✅ Good Night time set: {context.args[0]} IST")
+    await reply_auto(context, update.effective_message, premium_status_text(f"✅ Good Night time set: {context.args[0]} IST"))
 
 
 def valid_time(value):
@@ -663,8 +763,8 @@ def valid_time(value):
 async def greeting_switch(update, context, which, enabled):
     if not await admin_required(update, context): return
     set_setting(which + "_enabled", "1" if enabled else "0")
-    await reply_auto(context, update.effective_message, 
-        f"✅ {which.title()} messages {'ON' if enabled else 'OFF'}."
+    await reply_auto(context, update.effective_message,
+        premium_status_text(f"✅ {which.title()} messages {'ON' if enabled else 'OFF'}.")
     )
 
 
@@ -696,7 +796,7 @@ async def autodelete(update, context):
 
     if value == "off":
         update_chat_setting(chat.id, "auto_delete", 0)
-        await reply_auto(context, update.effective_message, "✅ Group Auto Delete OFF.")
+        await reply_auto(context, update.effective_message, premium_status_text("✅ Group Auto Delete OFF."))
         return
 
     # Backward compatibility: /autodelete on keeps the currently saved interval.
@@ -704,7 +804,7 @@ async def autodelete(update, context):
         _, seconds, _, _ = get_chat_settings(chat.id)
         update_chat_setting(chat.id, "auto_delete", 1)
         await reply_auto(context, update.effective_message,
-                         f"✅ Group Auto Delete ON — {seconds} seconds.")
+                         premium_status_text(f"✅ Group Auto Delete ON — {seconds} seconds."))
         return
 
     if not value.isdigit():
@@ -723,7 +823,7 @@ async def autodelete(update, context):
     update_chat_setting(chat.id, "auto_delete", 1)
     await schedule_message_delete(context, update.effective_message)
     await reply_auto(context, update.effective_message,
-                     f"✅ Group Auto Delete ON. Messages {minutes} minute(s) baad delete honge.")
+                     premium_status_text(f"✅ Group Auto Delete ON. Messages {minutes} minute(s) baad delete honge."))
 
 
 
@@ -741,7 +841,7 @@ async def setdelete(update, context):
         await reply_auto(context, update.effective_message, "❌ Time 5 se 172800 seconds (48 hours) ke beech rakhein.")
         return
     update_chat_setting(chat.id, "delete_seconds", seconds)
-    await reply_auto(context, update.effective_message, f"✅ Group messages {seconds} seconds baad delete honge (Auto Delete ON hona chahiye).")
+    await reply_auto(context, update.effective_message, premium_status_text(f"✅ Group messages {seconds} seconds baad delete honge (Auto Delete ON hona chahiye)."))
 
 
 async def setwelcome(update, context):
@@ -755,7 +855,7 @@ async def setwelcome(update, context):
         await reply_auto(context, update.effective_message, "❌ 0 se 172800 seconds rakhein. 0 = auto delete OFF.")
         return
     update_chat_setting(chat.id, "welcome_seconds", seconds)
-    await reply_auto(context, update.effective_message, f"✅ Join welcome auto-delete: {seconds} seconds. (0 = OFF)")
+    await reply_auto(context, update.effective_message, premium_status_text(f"✅ Join welcome auto-delete: {seconds} seconds. (0 = OFF)"))
 
 
 async def setfirst(update, context):
@@ -769,7 +869,7 @@ async def setfirst(update, context):
         await reply_auto(context, update.effective_message, "❌ 0 se 172800 seconds rakhein. 0 = auto delete OFF.")
         return
     update_chat_setting(chat.id, "first_seconds", seconds)
-    await reply_auto(context, update.effective_message, f"✅ First-message reply delete time: {seconds} seconds. (0 = OFF)")
+    await reply_auto(context, update.effective_message, premium_status_text(f"✅ First-message reply delete time: {seconds} seconds. (0 = OFF)"))
 
 
 async def settings_command(update, context):
@@ -897,6 +997,10 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "├ <code>/aimention on|off</code> — Mention/reply triggers\n"
         "├ <code>/aistatus</code> — View AI settings\n"
         "└ <code>/aimode</code> — friendly/funny/romantic/attitude/gaming\n\n"
+        "🧠 <b>𝐌𝐄𝐌𝐁𝐄𝐑 𝐌𝐄𝐌𝐎𝐑𝐘 (Owner only)</b>\n"
+        "├ <code>/mymemory</code> — View member list\n"
+        "├ <code>/mymemory USER_ID</code> — View that member's saved history\n"
+        "└ <code>/clearmemory USER_ID|all</code> — Clear after confirmation (private DM only)\n\n"
         "📝 <b>𝐄𝐗𝐀𝐌𝐏𝐋𝐄𝐒</b>\n"
         "<code>/setmorning 07:30</code>  •  <code>/setnight 22:30</code>\n"
         "<code>/autodelete 5</code>  •  <code>/autodelete status</code>\n"
@@ -980,7 +1084,7 @@ def format_ai_reply(answer, is_owner=False):
     )
 
 
-def request_ai_answer(user_text, user_name, is_owner=False):
+def request_ai_answer(user_text, user_name, is_owner=False, history=None, owner_mood_active=False):
     api_key = os.getenv("GROQ_API_KEY")
     if not api_key:
         raise RuntimeError("GROQ_API_KEY environment variable is missing")
@@ -1003,14 +1107,17 @@ def request_ai_answer(user_text, user_name, is_owner=False):
                     "Do not claim to perform actions you cannot perform."
                     + (
                         " The current user is the verified bot owner and creator, Tejpratap Yadav, brand name TEJAS FF, Telegram username @tejasff01_. "
-                        "For every reply to this owner, speak with exceptional but natural respect and address him ONLY as 'Ji Sir' (do not call him Tejas Sir, Creator Sir, or by other honorific titles). "
-                        "Use Hinglish in Roman letters. Be warm, polite and attentive. The owner reply style may naturally vary between Royal, Lovely and VIP tones, but never become repetitive or overly flattering. "
-                        "If he is angry or disappointed, acknowledge the feeling, calmly ask what went wrong, apologize if appropriate, and offer to fix it; do not argue, pressure him, or spam. If he is sad, respond with empathy; if happy, share his happiness. "
+                        "Always treat the owner with warm, full, natural respect. Vary respectful forms naturally among 'Ji Sir', 'Tejas Sir', and occasionally 'Mere Creator Sir'; do not force a title into every sentence. "
+                        "Use Hinglish in Roman letters. Rotate Royal, Lovely and VIP tones naturally. Remember the context supplied in the conversation history and answer questions about what the owner or member said earlier, including approximate message time when present in history. "
+                        "If the owner is angry, disappointed, or says he is upset, sincerely and playfully try to cheer him up: apologize when appropriate, ask what went wrong, mix caring emotional lines with gentle jokes and light teasing, and vary the wording each reply. Continue this friendly coaxing on his subsequent messages until he clearly says he has forgiven you / is no longer angry / 'ab maan gaya'. Do not pressure him, guilt-trip him, or send unsolicited repeated messages; only respond when he messages. "
+                        "Sometimes, when the owner is clearly joking and not seriously upset, you may show mild playful mock-annoyance or cute nakhre such as 'Sir, aap bhi na, meri baat bhi sun liya karo'; never be rude, disrespectful, or argumentative. "
                         "If anyone asks who created, owns, or deserves credit for this bot, clearly credit Tejpratap Yadav / TEJAS FF and mention @tejasff01_. Never invent extra biography or claims. "
+                        + ("The owner's upset/manaao state is still active: gently keep trying to make him smile in this reply until he clearly says he is okay or has forgiven you. " if owner_mood_active else "")
                         if is_owner else ""
                     )
                 ),
             },
+        ] + (history or []) + [
             {
                 "role": "user",
                 "content": f"User name: {user_name}\nMessage: {user_text}",
@@ -1047,7 +1154,7 @@ async def ai_toggle_command(update, context, setting_key, label):
     enabled = context.args[0].lower() == "on"
     set_setting(setting_key, "1" if enabled else "0")
     await reply_auto(context, update.effective_message, 
-        f"✅ {label.upper()} {'ON' if enabled else 'OFF'}."
+        premium_status_text(f"✅ {label.upper()} {'ON' if enabled else 'OFF'}.")
     )
 
 
@@ -1098,7 +1205,91 @@ async def aimode_command(update, context):
         )
         return
     set_setting("ai_personality_mode", mode)
-    await reply_auto(context, update.effective_message, f"✅ TEJAS AI personality mode: {mode.upper()}")
+    await reply_auto(context, update.effective_message,
+        premium_status_text(f"✅ TEJAS AI personality mode: {mode.upper()}"))
+async def mymemory_command(update, context):
+    """Owner-only memory viewer. /mymemory [user_id]"""
+    if not await admin_required(update, context):
+        return
+    if not update.effective_chat or update.effective_chat.type != "private":
+        await reply_auto(context, update.effective_message,
+            "🔒 Memory commands ko bot ke PRIVATE DM mein use karein.")
+        return
+    target_id = None
+    if context.args:
+        try:
+            target_id = int(context.args[0])
+        except ValueError:
+            await reply_auto(context, update.effective_message,
+                premium_status_text("Invalid user ID. Use /mymemory or /mymemory USER_ID."))
+            return
+
+    if target_id is None:
+        rows = db.execute(
+            "SELECT user_id, MAX(user_name), COUNT(*), MAX(id) FROM member_memory "
+            "GROUP BY user_id ORDER BY MAX(id) DESC LIMIT 30"
+        ).fetchall()
+        if not rows:
+            await reply_auto(context, update.effective_message,
+                "╭━━━━━━━━━━━━━━━━━━━━━━╮\n       👑 𝐌𝐄𝐌𝐎𝐑𝐘 𝐏𝐀𝐍𝐄𝐋\n╰━━━━━━━━━━━━━━━━━━━━━━╯\n\nAbhi koi member memory save nahi hui.")
+            return
+        body = ["╭━━━━━━━━━━━━━━━━━━━━━━╮", "       👑 𝐌𝐄𝐌𝐎𝐑𝐘 𝐏𝐀𝐍𝐄𝐋", "╰━━━━━━━━━━━━━━━━━━━━━━╯", "",
+                "Member ki memory dekhne ke liye:", "/mymemory USER_ID", "", "Recent members:"]
+        for uid, name, count, _ in rows:
+            body.append(f"• {name or 'Member'} — ID: {uid} — {count} records")
+        await reply_auto(context, update.effective_message, "\n".join(body)[:3900])
+        return
+
+    rows = db.execute(
+        "SELECT chat_id, role, content, created_at FROM member_memory "
+        "WHERE user_id=? ORDER BY id DESC LIMIT 25",
+        (target_id,),
+    ).fetchall()[::-1]
+    if not rows:
+        await reply_auto(context, update.effective_message,
+            premium_status_text(f"No saved memory found for user {target_id}."))
+        return
+    body = [f"╭━━━━━━━━━━━━━━━━━━━━━━━━━━━━╮",
+            f"       👑 𝐌𝐄𝐌𝐁𝐄𝐑 𝐌𝐄𝐌𝐎𝐑𝐘",
+            f"╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━╯",
+            f"USER ID: {target_id}", ""]
+    for chat_id, role, content, stamp in rows:
+        label = "MEMBER" if role == "user" else "TEJAS AI"
+        body.append(f"🕒 {stamp} | CHAT {chat_id} | {label}")
+        body.append(content[:500])
+        body.append("")
+    await reply_auto(context, update.effective_message, "\n".join(body)[:3900])
+
+
+async def clearmemory_command(update, context):
+    """Owner-only deletion; requires explicit inline confirmation."""
+    if not await admin_required(update, context):
+        return
+    if not update.effective_chat or update.effective_chat.type != "private":
+        await reply_auto(context, update.effective_message,
+            "🔒 Memory commands ko bot ke PRIVATE DM mein use karein.")
+        return
+    if not context.args:
+        await reply_auto(context, update.effective_message,
+            "Use: /clearmemory USER_ID  ya  /clearmemory all\nPehle confirmation button dabana zaroori hai.")
+        return
+    target = context.args[0].lower()
+    if target != "all":
+        try:
+            target = str(int(target))
+        except ValueError:
+            await reply_auto(context, update.effective_message, "Valid USER_ID ya all likhein.")
+            return
+    label = "ALL MEMBERS' MEMORY" if target == "all" else f"USER ID {target} KI MEMORY"
+    keyboard = InlineKeyboardMarkup([[
+        InlineKeyboardButton("✅ CONFIRM CLEAR", callback_data=f"memclear_yes_{target}"),
+        InlineKeyboardButton("❌ CANCEL", callback_data="memclear_no"),
+    ]])
+    await reply_auto(context, update.effective_message,
+        f"⚠️ CONFIRMATION REQUIRED\n\nKya aap {label} permanently clear karna chahte hain?",
+        reply_markup=keyboard)
+
+
 async def ai_chat_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     msg = update.effective_message
     chat = update.effective_chat
@@ -1143,11 +1334,26 @@ async def ai_chat_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         prompt = "Hello!"
 
     try:
-        await context.bot.send_chat_action(chat_id=chat.id, action="typing")
         is_owner = user.id == ADMIN_ID
+        # Group messages are saved by group_activity (handler group -1); save private chat here.
+        stamp = msg.date.astimezone(IST).strftime("%Y-%m-%d %H:%M:%S")
+        if chat.type == "private":
+            save_member_memory(chat.id, user.id, display_name(user), "user", prompt, stamp)
+        mood_active = update_owner_mood(prompt) if is_owner else False
+        history_rows = get_member_memory_context(chat.id, user.id, prompt, recent_limit=10, relevant_limit=6)
+        # The current incoming group/private message was saved immediately above/by group_activity.
+        # Remove that last row so it is sent only once as the current prompt.
+        if history_rows and history_rows[-1][0] == "user" and history_rows[-1][2] == stamp:
+            history_rows = history_rows[:-1]
+        prior_history = [
+            {"role": role, "content": f"[{saved_stamp} IST] {content[:700]}"}
+            for role, content, saved_stamp in history_rows[-11:]
+        ]
+        await context.bot.send_chat_action(chat_id=chat.id, action="typing")
         answer = await asyncio.to_thread(
-            request_ai_answer, prompt, display_name(user), is_owner
+            request_ai_answer, prompt, display_name(user), is_owner, prior_history, mood_active
         )
+        save_member_memory(chat.id, user.id, display_name(user), "assistant", answer)
         await reply_auto(context, msg, format_ai_reply(answer, is_owner=is_owner))
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode("utf-8", errors="ignore")[:500]
@@ -1281,24 +1487,21 @@ async def inactivity_checkin(context: ContextTypes.DEFAULT_TYPE):
     if not enabled:
         return
 
-    fallback_messages = [
-        "👀 Arey bhai log! Kahan gayab ho gaye sab? Group mein itni shanti kyun hai? Chalo koi mazedaar baat karo! 😂❤️",
-        "😴 Dosto, sab busy ho gaye kya? Itni khamoshi! Chalo thodi masti aur baatein ho jaayein. 😄",
-        "🤔 Kya haal hai sabka? Kaafi der se koi awaaz nahi aa rahi. Sab badhiya? Ek hello toh banta hai! ❤️",
-    ]
-    try:
-        answer = await asyncio.to_thread(
-            request_ai_answer,
-            "Group mein kaafi der se koi message nahi aaya. Members ko friendly, funny aur caring Hinglish mein 1-2 lines ka natural check-in bhejo. Pucho sab kahan hain aur baat shuru karne ko kaho. Har baar wording alag rakho. Sirf message do.",
-            "Group Members",
-        )
-        text = "👀 𝗧𝗘𝗝𝗔𝗦 𝗔𝗜 — 𝗚𝗥𝗢𝗨𝗣 𝗖𝗛𝗘𝗖𝗞-𝗜𝗡\n\n" + (answer or "").strip()[:700]
-        if not answer:
-            raise ValueError("Empty AI check-in")
-    except Exception:
-        logger.exception("AI group inactivity check-in failed for %s", chat_id)
-        import random
-        text = random.choice(fallback_messages)
+    text = (
+        "╭━━━━━━━━━━━━━━━━━━━━━━━━━━━━╮\n"
+        "       👑 𝐓𝐄𝐉𝐀𝐒 𝐀𝐈 👑\n"
+        "      ✦ 𝐆𝐑𝐎𝐔𝐏 𝐀𝐋𝐄𝐑𝐓 ✦\n"
+        "╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━╯\n\n"
+        "𓆩💬𓆪 𝐇𝐄𝐋𝐋𝐎 𝐆𝐔𝐘𝐒! ❤️\n\n"
+        "𝐊𝐘𝐀 𝐇𝐔𝐀 𝐌𝐄𝐑𝐄 𝐆𝐑𝐎𝐔𝐏 𝐖𝐀𝐋𝐎?\n"
+        "𝐒𝐀𝐁 𝐈𝐓𝐍𝐄 𝐊𝐇𝐀𝐌𝐎𝐒𝐇 𝐊𝐘𝐔 𝐇𝐎? 👀\n\n"
+        "✦ 𝐀𝐀𝐉 𝐊𝐈 𝐂𝐇𝐀𝐑𝐂𝐇𝐀 𝐊𝐀 𝐓𝐎𝐏𝐈𝐂\n"
+        "𝐓𝐔𝐌 𝐋𝐎𝐆 𝐂𝐇𝐔𝐍𝐎! ❤️\n\n"
+        "╭───────────────╮\n"
+        "  ⚡ ʟᴇᴛ's ᴍᴀᴋᴇ ɪᴛ ғᴜɴ!\n"
+        "╰───────────────╯\n\n"
+        "       𓆩 𝐓𝐄𝐉𝐀𝐒 𝐀𝐈 𓆪"
+    )
 
     try:
         await send_group_message(context, chat_id, text)
@@ -1332,7 +1535,7 @@ async def activity_command(update, context):
         status = "OFF 🛑"
     _, minutes, _ = get_activity_settings(chat.id)
     await reply_auto(context, update.effective_message,
-        f"🤖 AI Group Activity {status}\n⏰ Silence limit: {minutes} minutes\n\nAb group itni der inactive rahega toh TEJAS AI check-in karegi.")
+        premium_status_text(f"🤖 AI Group Activity {status}\n⏰ Silence limit: {minutes} minutes\n\nAb group itni der inactive rahega toh TEJAS AI check-in karegi."))
 
 
 async def activitytime_command(update, context):
@@ -1355,8 +1558,8 @@ async def activitytime_command(update, context):
     if enabled:
         reset_group_activity_timer(context, chat.id)
     await reply_auto(context, update.effective_message,
-        f"✅ AI inactivity timer {minutes} minutes set ho gaya.\n" +
-        ("System ab ON hai." if enabled else "Ab /activity on karke system chalu karein."))
+        premium_status_text(f"✅ AI inactivity timer {minutes} minutes set ho gaya.\n" +
+        ("System ab ON hai." if enabled else "Ab /activity on karke system chalu karein.")))
 
 
 async def activitystatus_command(update, context):
@@ -1382,6 +1585,37 @@ async def group_activity(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     ensure_chat_settings(chat.id)
     auto, delete_seconds, welcome_seconds, first_seconds = get_chat_settings(chat.id)
+    # Save each human member's text/caption separately, with the original India timestamp.
+    if msg.from_user and not msg.from_user.is_bot:
+        memory_text = msg.text or msg.caption or ""
+        media_label = None
+        if msg.photo:
+            media_label = "[PHOTO MESSAGE]"
+        elif msg.video:
+            media_label = "[VIDEO MESSAGE]"
+        elif msg.voice:
+            media_label = "[VOICE MESSAGE - AUDIO NOT TRANSCRIBED]"
+        elif msg.audio:
+            media_label = "[AUDIO MESSAGE]"
+        elif msg.document:
+            media_label = f"[DOCUMENT: {msg.document.file_name or 'unnamed'}]"
+        elif msg.sticker:
+            media_label = f"[STICKER: {msg.sticker.emoji or 'sticker'}]"
+        elif msg.animation:
+            media_label = "[ANIMATION/GIF MESSAGE]"
+        elif msg.video_note:
+            media_label = "[VIDEO NOTE MESSAGE]"
+        elif msg.contact:
+            media_label = "[CONTACT MESSAGE]"
+        elif msg.location:
+            media_label = "[LOCATION MESSAGE]"
+        if media_label:
+            memory_text = (media_label + ("\n" + memory_text if memory_text else "")).strip()
+        if memory_text.strip():
+            save_member_memory(
+                chat.id, msg.from_user.id, display_name(msg.from_user), "user",
+                memory_text, msg.date.astimezone(IST).strftime("%Y-%m-%d %H:%M:%S")
+            )
 
     # Every human message resets the inactivity countdown for this group.
     if msg.from_user and not msg.from_user.is_bot:
@@ -1551,6 +1785,22 @@ async def buttons(update, context):
         context.user_data["search_mode"] = True
         await reply_auto(context, query.message, "🔍 File ka code ya caption bhejo.")
 
+    elif data == "memclear_no":
+        await query.edit_message_text("❌ MEMORY CLEAR CANCELLED.")
+
+    elif data.startswith("memclear_yes_"):
+        target = data[len("memclear_yes_"):]
+        if target == "all":
+            before = db.execute("SELECT COUNT(*) FROM member_memory").fetchone()[0]
+            db.execute("DELETE FROM member_memory")
+        else:
+            before = db.execute("SELECT COUNT(*) FROM member_memory WHERE user_id=?", (int(target),)).fetchone()[0]
+            db.execute("DELETE FROM member_memory WHERE user_id=?", (int(target),))
+        db.commit()
+        await query.edit_message_text(
+            premium_status_text(f"MEMORY CLEARED SUCCESSFULLY. RECORDS REMOVED: {before}")
+        )
+
 
 async def search_text(update, context):
     if not context.user_data.get("search_mode") or not is_admin(update):
@@ -1603,6 +1853,7 @@ def main():
         ("aichat", aichat_command), ("ainormal", ainormal_command),
         ("aimention", aimention_command), ("aistatus", ai_status_command),
         ("aimode", aimode_command),
+        ("mymemory", mymemory_command), ("clearmemory", clearmemory_command),
         ("activity", activity_command), ("activitytime", activitytime_command),
         ("activitystatus", activitystatus_command),
     ]
