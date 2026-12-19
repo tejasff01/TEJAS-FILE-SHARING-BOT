@@ -1004,6 +1004,21 @@ async def setannouncechat(update, context):
     except Exception as exc: await reply_auto(context, update.effective_message,f"❌ Chat access nahi mila: {str(exc)[:200]}")
 
 
+def announcement_card(message_text):
+    """Consistent premium announcement layout; body remains readable and intact."""
+    body = (message_text or "").strip()
+    title = "📢 𝐓𝐄𝐉𝐀𝐒 𝐅𝐅 𝐎𝐅𝐅𝐈𝐂𝐈𝐀𝐋 𝐀𝐍𝐍𝐎𝐔𝐍𝐂𝐄𝐌𝐄𝐍𝐓"
+    return (
+        "╔══════════════════════════════╗\n"
+        f"      {title}\n"
+        "╠══════════════════════════════╣\n\n"
+        f"{body}\n\n"
+        "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
+        "          👑 𝐁𝐘 𝐓𝐄𝐉𝐀𝐒 𝐅𝐅 𝟎𝟏\n"
+        "╚══════════════════════════════╝"
+    )
+
+
 async def announce_command(update, context):
     if not await admin_required(update, context): return
     text=" ".join(context.args).strip()
@@ -1011,7 +1026,7 @@ async def announce_command(update, context):
     if not text or not chat_id:
         await reply_auto(context, update.effective_message,"Usage: /announce MESSAGE\nPehle /setannouncechat CHAT_ID set karein."); return
     try:
-        sent=await context.bot.send_message(chat_id=int(chat_id),text=text)
+        sent=await context.bot.send_message(chat_id=int(chat_id),text=announcement_card(text))
         db.execute("INSERT INTO owner_announcements(chat_id,message,created_at,sent_ok) VALUES(?,?,?,1)",(int(chat_id),text,datetime.now(IST).isoformat())); db.commit()
         await reply_auto(context, update.effective_message,f"✅ Owner announcement successfully post ho gaya. Message ID: {sent.message_id}")
     except Exception as exc: await reply_auto(context, update.effective_message,f"❌ Announcement post nahi hua: {str(exc)[:250]}")
@@ -1087,19 +1102,36 @@ async def owner_natural_instruction(update, context):
         set_setting("night_enabled","0"); await reply_auto(context,msg,"Ji Sir, Good Night messages OFF kar diye hain."); return True
     if any(k in low for k in ("good night on", "night message chalu", "night on")):
         set_setting("night_enabled","1"); await reply_auto(context,msg,"Ji Sir, Good Night messages ON kar diye hain."); return True
-    # Explicit announce intent only; otherwise leave it to ordinary owner AI chat.
-    if any(k in low for k in ("group mein sabko bata do","channel par bhej do","group me sabko bata do","sabko announce kar do","mere group mein ye message bhej do","group mein ye message bhej do")):
+    # Owner can speak naturally in private chat; clear group/channel delivery intent is routed as an action.
+    has_destination_word = any(k in low for k in ("group", "grp", "channel", "sabko", "sabhi ko", "everyone"))
+    has_delivery_intent = any(k in low for k in (
+        "bata do", "bata dena", "batao", "bol do", "bol dena", "inform kar do",
+        "inform kar dena", "inform karna", "message bhej do", "bhej do", "post kar do", "announce kar do", "announce karna",
+        "share kar do", "keh do", "send kar do", "send kar dena", "tell everyone", "let everyone know", "post this", "send this"
+    ))
+    if has_destination_word and has_delivery_intent:
         destination=get_setting("announcement_chat_id","")
         if not destination:
-            await reply_auto(context,msg,"Ji Sir, pehle /setannouncechat CHAT_ID se destination set kar dijiye."); return True
-        content=re.sub(r"^(group mein sabko bata do|group me sabko bata do|channel par bhej do|sabko announce kar do|mere group mein ye message bhej do|group mein ye message bhej do)\s*[:,-]?\s*", "", text, flags=re.I).strip()
+            await reply_auto(context,msg,"Ji Sir, announcement group/channel abhi set nahi hai. Ek baar destination set karna hoga."); return True
+        # Remove common instruction phrases while retaining the actual information.
+        content=text
+        prefixes=(
+            r"^(?:aaj\s+)?(?:mere\s+)?(?:group|grp|channel)(?:\s+mein|\s+me|\s+par)?\s*",
+            r"^(?:sabhi|sab|everyone)\s*",
+        )
+        for pattern in prefixes:
+            content=re.sub(pattern,"",content,flags=re.I)
+        content=re.sub(r"\b(?:sabko\s+)?(?:bata\s+do|bata\s+dena|batao|bol\s+do|bol\s+dena|inform\s+kar\s+do|inform\s+kar\s+dena|inform\s+karna|message\s+bhej\s+do|bhej\s+do|post\s+kar\s+do|announce\s+kar\s+do|announce\s+karna|share\s+kar\s+do|keh\s+do|send\s+kar\s+do|tell\s+everyone|let\s+everyone\s+know|post\s+this|send\s+this)\b", "", content, flags=re.I)
+        content=re.sub(r"^[\s:,-]+|[\s:,-]+$", "", content).strip()
+        content=re.sub(r"^(?:ki|ke)\s+", "", content, flags=re.I)
         if not content:
-            await reply_auto(context,msg,"Ji Sir, announcement ka exact message bhi bhej dijiye."); return True
+            content=text.strip()
         try:
-            sent=await context.bot.send_message(chat_id=int(destination),text=content)
+            sent=await context.bot.send_message(chat_id=int(destination),text=announcement_card(content))
             db.execute("INSERT INTO owner_announcements(chat_id,message,created_at,sent_ok) VALUES(?,?,?,1)",(int(destination),content,datetime.now(IST).isoformat())); db.commit()
-            await reply_auto(context,msg,f"Ji Sir, aapka message group/channel mein post kar diya. Message ID: {sent.message_id}")
-        except Exception as exc: await reply_auto(context,msg,f"Ji Sir, post nahi ho paya: {str(exc)[:200]}")
+            await reply_auto(context,msg,f"Ji Sir, aapki information premium announcement design mein group/channel par bhej di hai. Message ID: {sent.message_id}")
+        except Exception as exc:
+            await reply_auto(context,msg,f"Ji Sir, announcement nahi bhej payi: {str(exc)[:200]}")
         return True
     if low.startswith(("yaad rakhna ","isko yaad rakhna ","remember this ")):
         content=re.sub(r"^(yaad rakhna|isko yaad rakhna|remember this)\s*", "", text, flags=re.I)
@@ -1276,8 +1308,7 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "├ <code>/removefilepassword CODE</code> — remove password\n"
         "├ <code>/setfileexpiry CODE MINUTES</code> — 0 = no expiry\n"
         "├ <code>/filetext TEXT</code> — attach text to next uploaded file\n"
-        "├ <code>/setannouncechat CHAT_ID</code> — set announcement destination\n"
-        "├ <code>/announce MESSAGE</code> — post owner announcement\n"
+        "└ <code>/setannouncechat CHAT_ID</code> — one-time announcement destination setup\n"
         "├ <code>/remember TOPIC | INFO</code> / <code>/knowledge</code>\n"
         "├ <code>/care on|off|status</code> — care messages for current chat/owner DM\n"
         "└ <code>/carechat CHAT_ID on|off</code> — enable care for a group/channel\n\n"
@@ -1510,7 +1541,9 @@ async def ai_chat_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if not await user_has_verified_join(update, context):
             await show_general_join_gate(update, context)
             return
-    if not ai_is_enabled("ai_chat_enabled"):
+    owner_private_chat = bool(is_admin(update) and chat.type == "private")
+    # Owner ke personal DM mein AI hamesha reply karegi; member/group toggles is par apply nahi honge.
+    if not ai_is_enabled("ai_chat_enabled") and not owner_private_chat:
         return
     if chat.type not in ("private", "group", "supergroup"):
         return
@@ -1529,11 +1562,12 @@ async def ai_chat_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if msg.reply_to_message and msg.reply_to_message.from_user:
         mentioned = mentioned or msg.reply_to_message.from_user.id == context.bot.id
 
-    if mentioned:
-        if not ai_is_enabled("ai_mention_enabled"):
+    if not owner_private_chat:
+        if mentioned:
+            if not ai_is_enabled("ai_mention_enabled"):
+                return
+        elif not ai_is_enabled("ai_normal_enabled"):
             return
-    elif not ai_is_enabled("ai_normal_enabled"):
-        return
 
     # Avoid answering messages that only contain a bot mention.
     prompt = message_text
@@ -2041,7 +2075,7 @@ def main():
         ("joinadd", joinadd), ("joinlinkadd", joinlinkadd), ("joinremove", joinremove), ("joinlist", joinlist),
         ("setfilepassword", setfilepassword), ("removefilepassword", removefilepassword),
         ("setfileexpiry", setfileexpiry), ("filetext", filetext_command),
-        ("setannouncechat", setannouncechat), ("announce", announce_command),
+        ("setannouncechat", setannouncechat),
         ("remember", remember_command), ("knowledge", knowledge_command), ("care", care_command), ("carechat", carechat_command),
     ]
     for command, callback in commands:
